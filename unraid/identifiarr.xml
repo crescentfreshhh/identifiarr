@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>Identifiarr</Name>
+  <Repository>ghcr.io/crescentfreshhh/identifiarr:latest</Repository>
+  <Registry>https://github.com/crescentfreshhh/identifiarr/pkgs/container/identifiarr</Registry>
+  <Network>host</Network>
+  <MyIP/>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/crescentfreshhh/identifiarr/issues</Support>
+  <Project>https://github.com/crescentfreshhh/identifiarr</Project>
+  <Overview>Identifiarr discovers every device on your network (across VLANs), fingerprints what each one is (vendor, OS, type, model) using DHCP, mDNS, UPnP, NetBIOS, SNMP, LLDP and nmap, and draws a simple interactive topology map showing which switch port everything is plugged into. Includes new-device and offline alerts (Pushbullet / webhook), presence history, open-port and CVE exposure checks, and MQTT / Home Assistant integration. Everything is configured from the web UI.&#xD;
+&#xD;
+Requires host networking and the NET_ADMIN + NET_RAW capabilities for ARP scanning and passive listening.</Overview>
+  <Category>Network:Management Network:Other Security: Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8484]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/crescentfreshhh/identifiarr/main/unraid/identifiarr.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/crescentfreshhh/identifiarr/main/frontend/public/icon.png</Icon>
+  <ExtraParams>--cap-add=NET_ADMIN --cap-add=NET_RAW --restart=unless-stopped</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires>Host networking. To watch other VLANs directly, give Unraid an interface on them (Settings → Network Settings → VLANs); otherwise add them as routed subnets in the web UI.</Requires>
+  <Config Name="Appdata" Target="/config" Default="/mnt/user/appdata/identifiarr" Mode="rw" Description="Database, settings and caches" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/identifiarr</Config>
+  <Config Name="WebUI Port" Target="WEBUI_PORT" Default="8484" Mode="" Description="Port for the web interface (host networking)" Type="Variable" Display="always" Required="true" Mask="false">8484</Config>
+  <Config Name="Timezone" Target="TZ" Default="America/New_York" Mode="" Description="Used for nightly deep-scan scheduling" Type="Variable" Display="always" Required="false" Mask="false">America/New_York</Config>
+  <Config Name="Scan interfaces" Target="SCAN_INTERFACES" Default="" Mode="" Description="Comma separated interfaces for ARP scanning and passive sniffing (e.g. br0,br0.20). Leave blank to auto-detect." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Extra subnets" Target="SCAN_SUBNETS" Default="" Mode="" Description="Comma separated routed subnets to scan (can also be added in the web UI)." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Log level" Target="LOG_LEVEL" Default="INFO" Mode="" Description="DEBUG, INFO, WARNING" Type="Variable" Display="advanced" Required="false" Mask="false">INFO</Config>
+</Container>

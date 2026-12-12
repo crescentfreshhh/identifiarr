@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..auth.security import require_user
 from ..db.models import Device, Event, Network, Service, StatSample, utcnow
 from ..db.session import get_session
-from ..inventory import device_dict
+from ..inventory import device_dict, display_name
 from ..scheduler import scanner
 
 router = APIRouter(prefix="/api", tags=["dashboard"], dependencies=[Depends(require_user)])
@@ -79,7 +79,7 @@ async def events(
     ids = {e.device_id for e in rows if e.device_id}
     if ids:
         for d in (await session.execute(select(Device).where(Device.id.in_(ids)))).scalars():
-            names[d.id] = {"name": d.name or d.hostname or d.ip or d.mac, "type": d.user_type or d.device_type}
+            names[d.id] = {"name": display_name(d), "type": d.user_type or d.device_type}
     return [{"id": e.id, "ts": e.ts, "kind": e.kind, "severity": e.severity, "message": e.message,
              "device_id": e.device_id, "device": names.get(e.device_id), "data": e.data} for e in rows]
 

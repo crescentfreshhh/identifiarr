@@ -5,6 +5,7 @@ import asyncio
 import ipaddress
 import logging
 import random
+import socket
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -64,6 +65,7 @@ class Scanner:
     async def start(self) -> None:
         await self.sync_networks()
         await alerts.ensure_default_rules()
+        await inventory.reidentify_all()
         async with sessionmaker()() as s:
             self._last_event_id = (await s.execute(select(func.max(Event.id)))).scalar() or 0
         inventory.new_device_hooks.append(self._on_new_device)
@@ -177,7 +179,7 @@ class Scanner:
 
     async def _record_self(self) -> None:
         for ln in getattr(self, "_local", []):
-            dev = await inventory.record(Sighting(source="self", mac=ln.mac, ip=ln.address,
+            dev = await inventory.record(Sighting(source="self", mac=ln.mac, ip=ln.address, hostname=socket.gethostname(),
                                                   data={"is_self": True, "interface": ln.interface}))
             if dev and self.self_device_id is None:
                 self.self_device_id = dev.id

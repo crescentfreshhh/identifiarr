@@ -1,0 +1,16 @@
+services:
+  identifiarr:
+    image: ghcr.io/crescentfreshhh/identifiarr:latest
+    container_name: identifiarr
+    network_mode: host          # required: ARP, passive sniffing and mDNS need the host's interfaces
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    environment:
+      - TZ=America/New_York
+      - WEBUI_PORT=8484
+      # - SCAN_INTERFACES=br0,br0.20      # blank = auto-detect
+      # - SCAN_SUBNETS=10.0.30.0/24        # extra routed subnets
+    volumes:
+      - ./config:/config
+    restart: unless-stopped

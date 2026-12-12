@@ -63,7 +63,8 @@ def _label(field: str, value: str) -> str:
     if field == "device_type":
         from .types import DEVICE_TYPES
 
-        return f"a {DEVICE_TYPES.get(value, value)}"
+        label = DEVICE_TYPES.get(value, value)
+        return f"{'an' if label[:1].lower() in 'aeiou' else 'a'} {label}"
     if field == "vendor":
         return f"made by {value}"
     if field == "os":
@@ -78,8 +79,8 @@ def _vendor_evidence(oui_vendor: str, out: list[Evidence]) -> None:
             out.append(Evidence("vendor", norm or _tidy_vendor(oui_vendor), 0.55, "oui",
                                 f"MAC prefix registered to {oui_vendor}"))
             for field, value, weight in items:
-                out.append(Evidence(field, value, weight, "oui", f"{oui_vendor} typically makes {value}"
-                                    if field == "device_type" else f"{oui_vendor} hardware usually runs {value}"))
+                out.append(Evidence(field, value, weight, "oui", f"{_tidy_vendor(oui_vendor)} hardware is usually {_label(field, value)}"
+                                    if field == "device_type" else f"{_tidy_vendor(oui_vendor)} hardware usually runs {value}"))
             matched = True
             break
     if not matched:
@@ -229,7 +230,7 @@ def evidence_from_observations(
             w *= 0.5
         out.append(Evidence("os", _simplify_nmap_os(match.get("name", "")), round(w, 3), "nmap",
                             f"nmap OS detection: {match.get('name')} ({match.get('accuracy')}%)"))
-        for cls in match.get("osclass", [])[:1]:
+        for cls in (match.get("osclass", [])[:1] if i == 0 else []):
             ctype = sig.NMAP_DEVICE_CLASS.get(str(cls.get("type", "")).lower())
             if ctype:
                 out.append(Evidence("device_type", ctype, round(w * 0.6, 3), "nmap",
@@ -300,7 +301,7 @@ def evidence_from_observations(
     for os_name in os_vals:
         for pattern, dtype, weight in OS_TYPE_HINTS:
             if _rx(pattern).search(os_name):
-                out.append(Evidence("device_type", dtype, weight * 0.6, "inferred", f"{os_name} usually runs on a {dtype}"))
+                out.append(Evidence("device_type", dtype, weight * 0.6, "inferred", f"{os_name} usually runs on {_label('device_type', dtype)}"))
                 break
 
     return out

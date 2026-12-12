@@ -35,6 +35,33 @@ class Sighting:
     alive: bool = True  # this sighting proves the device is currently online
 
 
+def display_name(d: Device) -> str:
+    if d.name:
+        return d.name
+    if d.hostname:
+        return d.hostname
+    dtype = d.user_type or d.device_type
+    vendor = d.user_vendor or d.vendor
+    model = d.user_model or d.model
+    if model and vendor and vendor.lower() not in model.lower():
+        return f"{vendor} {model}"[:64]
+    if model:
+        return model[:64]
+    if vendor and dtype and dtype != "unknown":
+        from .fingerprint.types import DEVICE_TYPES
+
+        return f"{vendor} {DEVICE_TYPES.get(dtype, dtype)}"[:64]
+    return d.ip or d.mac or f"Device {d.id}"
+
+
+async def reidentify_all() -> None:
+    async with _lock:
+        async with sessionmaker()() as session:
+            for dev in list((await session.execute(select(Device))).scalars()):
+                await reidentify(session, dev)
+            await session.commit()
+
+
 def device_dict(d: Device, network: Network | None = None) -> dict[str, Any]:
     return {
         "id": d.id,
@@ -42,7 +69,7 @@ def device_dict(d: Device, network: Network | None = None) -> dict[str, Any]:
         "ip": d.ip,
         "hostname": d.hostname,
         "name": d.name,
-        "display_name": d.name or d.hostname or d.model or d.ip or d.mac,
+        "display_name": display_name(d),
         "vendor": d.user_vendor or d.vendor,
         "os": d.os,
         "device_type": d.user_type or d.device_type or "unknown",
