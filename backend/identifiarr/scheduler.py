@@ -458,9 +458,11 @@ class Scanner:
     async def queue_deep_all(self) -> int:
         cutoff = utcnow() - timedelta(hours=20)
         async with sessionmaker()() as s:
+            excluded = {n.id for n in (await s.execute(select(Network))).scalars() if not n.deep_scan or not n.enabled}
             ids = [d.id for d in (await s.execute(select(Device).where(
                 Device.online.is_(True), Device.ip.is_not(None),
-                (Device.last_deep_scan.is_(None)) | (Device.last_deep_scan < cutoff)))).scalars()]
+                (Device.last_deep_scan.is_(None)) | (Device.last_deep_scan < cutoff)))).scalars()
+                if d.network_id not in excluded]
         n = sum(self.queue_port_scan(i, deep=True) for i in ids)
         self._job("deep", "done", 1, f"Queued {n} device(s) for deep scans")
         return n
