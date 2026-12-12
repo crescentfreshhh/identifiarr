@@ -1,0 +1,38 @@
+[project]
+name = "identifiarr"
+version = "0.1.0"
+description = "Network discovery, device fingerprinting and topology mapping for Unraid"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.110",
+  "uvicorn[standard]>=0.29",
+  "sqlalchemy[asyncio]>=2.0",
+  "aiosqlite>=0.20",
+  "pydantic-settings>=2.2",
+  "bcrypt>=4.1",
+  "pyjwt>=2.8",
+  "scapy>=2.5",
+  "zeroconf>=0.132",
+  "pysnmp>=7.1",
+  "httpx>=0.27",
+  "aiomqtt>=2.0",
+  "cryptography>=42",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["identifiarr*"]
+
+[tool.setuptools.package-data]
+identifiarr = ["data/*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
