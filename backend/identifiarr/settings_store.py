@@ -43,6 +43,7 @@ DEFAULTS: dict[str, Any] = {
     "mqtt.ha_discovery": True,
     "mqtt.ha_prefix": "homeassistant",
     "ui.setup_complete": False,
+    "alerts.defaults_v2": False,
     "retention.events_days": 90,
     "retention.presence_days": 30,
 }

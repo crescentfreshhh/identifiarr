@@ -115,6 +115,7 @@ class Device(Base):
     tags: Mapped[list | None] = mapped_column(JSON, default=list)
     trusted: Mapped[bool] = mapped_column(Boolean, default=False)
     ha_tracking: Mapped[bool] = mapped_column(Boolean, default=False)
+    notify: Mapped[bool] = mapped_column(Boolean, default=False)  # online/offline alerts
 
     random_mac: Mapped[bool] = mapped_column(Boolean, default=False)
     is_infrastructure: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -236,6 +237,7 @@ class AlertRule(Base):
     min_severity: Mapped[str] = mapped_column(String(16), default="info")
     only_trusted: Mapped[bool] = mapped_column(Boolean, default=False)  # e.g. offline alerts only for trusted devices
     only_untrusted: Mapped[bool] = mapped_column(Boolean, default=False)
+    only_watched: Mapped[bool] = mapped_column(Boolean, default=False)  # devices with notify on
     network_ids: Mapped[list | None] = mapped_column(JSON, default=list)  # empty = all
     channels: Mapped[list] = mapped_column(JSON, default=list)  # ["pushbullet", "webhook"]
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)

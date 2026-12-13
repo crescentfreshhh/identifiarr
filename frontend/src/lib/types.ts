@@ -19,6 +19,7 @@ export interface Device {
   random_mac: boolean;
   is_infrastructure: boolean;
   ha_tracking: boolean;
+  notify: boolean;
   first_seen: string;
   last_seen: string;
   risk_score: number;
@@ -197,6 +198,7 @@ export interface AlertRule {
   min_severity: string;
   only_trusted: boolean;
   only_untrusted: boolean;
+  only_watched: boolean;
   network_ids: number[];
   channels: string[];
   enabled: boolean;

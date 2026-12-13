@@ -76,3 +76,56 @@ async def test_delete_and_merge(authed):
     r = await authed.delete(f"/api/devices/{devs[0]['id']}")
     assert r.status_code == 200
     assert (await authed.get("/api/devices")).json() == []
+
+
+async def test_default_alert_rules_and_notify(authed):
+    from identifiarr.alerts import engine
+    from identifiarr.db.models import AlertRule, Device, Event
+    from identifiarr.db.session import sessionmaker
+
+    await engine.ensure_default_rules()
+    rules = (await authed.get("/api/alerts/rules")).json()
+    enabled = {r["name"]: r["enabled"] for r in rules}
+    assert enabled == {"New device discovered": True, "Devices I'm tracking go offline / come online": True,
+                       "New vulnerabilities": False}
+
+    await authed.post("/api/networks", json={"name": "LAN", "cidr": "10.8.0.0/24"})
+    dev = await record(Sighting(source="arp", mac="00:11:22:33:44:66", ip="10.8.0.9"))
+    d = (await authed.get(f"/api/devices/{dev.id}")).json()
+    assert d["notify"] is False  # off by default
+
+    async with sessionmaker()() as s:
+        rules = list((await s.execute(engine.select(AlertRule))).scalars())
+        dbdev = await s.get(Device, dev.id)
+        new_ev = Event(kind="new_device", message="x", device_id=dev.id)
+        off_ev = Event(kind="offline", message="x", device_id=dev.id)
+        assert any(engine._matches(r, new_ev, dbdev) for r in rules)
+        assert not any(engine._matches(r, off_ev, dbdev) for r in rules)
+
+    r = await authed.patch(f"/api/devices/{dev.id}", json={"notify": True})
+    assert r.json()["notify"] is True
+    async with sessionmaker()() as s:
+        rules = list((await s.execute(engine.select(AlertRule))).scalars())
+        dbdev = await s.get(Device, dev.id)
+        assert any(engine._matches(r, Event(kind="offline", message="x", device_id=dev.id), dbdev) for r in rules)
+
+
+async def test_migration_adds_missing_columns(tmp_path):
+    import sqlite3
+
+    from sqlalchemy import create_engine
+
+    from identifiarr.db import models  # noqa: F401
+    from identifiarr.db.session import Base, _add_missing_columns
+
+    path = tmp_path / "old.db"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE devices (id INTEGER PRIMARY KEY, mac VARCHAR(17))")
+    con.commit()
+    con.close()
+    eng = create_engine(f"sqlite:///{path}")
+    with eng.begin() as conn:
+        Base.metadata.create_all(conn)
+        _add_missing_columns(conn)
+    cols = {r[1]: r[4] for r in sqlite3.connect(path).execute("PRAGMA table_info(devices)")}
+    assert "notify" in cols and cols["notify"] == "0"

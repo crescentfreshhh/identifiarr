@@ -99,6 +99,7 @@ class DevicePatch(BaseModel):
     tags: list[str] | None = None
     trusted: bool | None = None
     ha_tracking: bool | None = None
+    notify: bool | None = None
     pos: dict[str, float] | None = None
 
 
@@ -132,6 +133,7 @@ async def update_device(device_id: int, body: DevicePatch, session: AsyncSession
 class BulkBody(BaseModel):
     ids: list[int]
     trusted: bool | None = None
+    notify: bool | None = None
     add_tags: list[str] | None = None
     remove_tags: list[str] | None = None
     user_type: str | None = None
@@ -148,6 +150,8 @@ async def bulk(body: BulkBody, session: AsyncSession = Depends(get_session)):
                 continue
             if body.trusted is not None:
                 d.trusted = body.trusted
+            if body.notify is not None:
+                d.notify = body.notify
             if body.user_type is not None:
                 d.user_type = body.user_type or None
             tags = set(d.tags or [])

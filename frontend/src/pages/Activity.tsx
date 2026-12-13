@@ -98,7 +98,7 @@ function Rules() {
   return (
     <>
       <Card>
-        <CardHeader title="Alert rules" subtitle="Decide which events reach Pushbullet or your webhook. Configure channels in Settings." icon={<BellRing className="h-4 w-4" />}
+        <CardHeader title="Alert rules" subtitle={'By default you only hear about new devices. Turn on "Notify me" in a device\'s panel to also get alerts when it goes offline or comes back.'} icon={<BellRing className="h-4 w-4" />}
           action={<Button size="sm" variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setEdit({ name: "", event_kinds: ["new_device"], channels: ["pushbullet"], min_severity: "info", enabled: true, cooldown_s: 0, network_ids: [] })}>New rule</Button>} />
         <div className="space-y-2 p-5">
           {rules.map((r) => (
@@ -110,6 +110,7 @@ function Rules() {
                   {r.event_kinds.map((k) => <Badge key={k} tone="brand">{KIND_META[k]?.label || k}</Badge>)}
                   {r.only_trusted && <Badge>trusted devices only</Badge>}
                   {r.only_untrusted && <Badge>untrusted only</Badge>}
+                  {r.only_watched && <Badge tone="cyan">devices with "Notify me" on</Badge>}
                   {r.cooldown_s > 0 && <Badge>cooldown {Math.round(r.cooldown_s / 60)}m</Badge>}
                   <span className="text-xs text-slate-400">→ {r.channels.join(", ") || "no channel"}</span>
                 </div>
@@ -139,7 +140,7 @@ function RuleModal({ value, onClose }: { value: Partial<AlertRule> | null; onClo
   const del = useMutation({ mutationFn: () => api.del(`/api/alerts/rules/${f.id}`), onSuccess: () => { qc.invalidateQueries({ queryKey: ["rules"] }); onClose(); } });
   const toggleIn = (key: "event_kinds" | "channels" | "network_ids", v: any) =>
     setF((p) => { const arr = new Set<any>(p[key] || []); arr.has(v) ? arr.delete(v) : arr.add(v); return { ...p, [key]: [...arr] }; });
-  const scope = f.only_trusted ? "trusted" : f.only_untrusted ? "untrusted" : "all";
+  const scope = f.only_watched ? "watched" : f.only_trusted ? "trusted" : f.only_untrusted ? "untrusted" : "all";
   return (
     <Modal open={!!value} onClose={onClose} title={f.id ? "Edit rule" : "New alert rule"} wide
       footer={<>
@@ -161,7 +162,7 @@ function RuleModal({ value, onClose }: { value: Partial<AlertRule> | null; onClo
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="For devices">
-            <Select value={scope} onChange={(v) => setF({ ...f, only_trusted: v === "trusted", only_untrusted: v === "untrusted" })} options={[{ value: "all", label: "Any device" }, { value: "trusted", label: "Trusted devices only" }, { value: "untrusted", label: "Untrusted devices only" }]} />
+            <Select value={scope} onChange={(v) => setF({ ...f, only_trusted: v === "trusted", only_untrusted: v === "untrusted", only_watched: v === "watched" })} options={[{ value: "all", label: "Any device" }, { value: "watched", label: "Devices with \"Notify me\" on" }, { value: "trusted", label: "Trusted devices only" }, { value: "untrusted", label: "Untrusted devices only" }]} />
           </Field>
           <Field label="Minimum severity">
             <Select value={f.min_severity || "info"} onChange={(v) => setF({ ...f, min_severity: v })} options={[{ value: "info", label: "Info" }, { value: "warning", label: "Warning" }, { value: "critical", label: "Critical" }]} />

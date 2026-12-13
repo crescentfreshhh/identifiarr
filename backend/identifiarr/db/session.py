@@ -46,6 +46,29 @@ async def init_db() -> None:
 
     async with get_engine().begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_add_missing_columns)
+
+
+def _add_missing_columns(sync_conn) -> None:
+    """Tiny forward-only migration: add columns that newer versions introduced."""
+    from sqlalchemy import Boolean, Float, Integer, text
+
+    for table in Base.metadata.sorted_tables:
+        existing = {row[1] for row in sync_conn.execute(text(f'PRAGMA table_info("{table.name}")'))}
+        for col in table.columns:
+            if col.name in existing:
+                continue
+            ddl = col.type.compile(dialect=sync_conn.dialect)
+            default = ""
+            if col.default is not None and getattr(col.default, "is_scalar", False):
+                v = col.default.arg
+                if isinstance(col.type, Boolean):
+                    default = f" DEFAULT {1 if v else 0}"
+                elif isinstance(col.type, (Integer, Float)):
+                    default = f" DEFAULT {v}"
+                elif isinstance(v, str):
+                    default = " DEFAULT '" + v.replace("'", "''") + "'"
+            sync_conn.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {ddl}{default}'))
 
 
 async def dispose() -> None:

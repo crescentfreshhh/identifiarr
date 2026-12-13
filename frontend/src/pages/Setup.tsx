@@ -180,7 +180,7 @@ function AlertsStep({ onBack, onNext }: { onBack: () => void; onNext: () => void
   return (
     <>
       <StepHeader title="Get notified on your phone">
-        Pushbullet alerts you when an unknown device joins, a trusted device drops off, or a vulnerability shows up. Find your access token at pushbullet.com → Settings → Account.
+        By default Pushbullet alerts you when a new device joins your network. You can turn on online/offline alerts for individual devices later with their "Notify me" button. Find your access token at pushbullet.com → Settings → Account.
       </StepHeader>
       <div className="space-y-3 px-6 py-5">
         <Field label="Pushbullet access token">

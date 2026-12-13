@@ -82,6 +82,7 @@ class RuleBody(BaseModel):
     min_severity: str = "info"
     only_trusted: bool = False
     only_untrusted: bool = False
+    only_watched: bool = False
     network_ids: list[int] = []
     channels: list[str] = ["pushbullet"]
     enabled: bool = True
@@ -90,7 +91,7 @@ class RuleBody(BaseModel):
 
 def rule_dict(r: AlertRule) -> dict:
     return {"id": r.id, "name": r.name, "event_kinds": r.event_kinds, "min_severity": r.min_severity,
-            "only_trusted": r.only_trusted, "only_untrusted": r.only_untrusted, "network_ids": r.network_ids or [],
+            "only_trusted": r.only_trusted, "only_untrusted": r.only_untrusted, "only_watched": r.only_watched, "network_ids": r.network_ids or [],
             "channels": r.channels, "enabled": r.enabled, "cooldown_s": r.cooldown_s}
 
 

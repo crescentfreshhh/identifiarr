@@ -1,7 +1,7 @@
 import * as Popover from "@radix-ui/react-popover";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  Check, ChevronDown, Copy, Fingerprint, History, House, Pencil, Radar, ShieldAlert, ShieldCheck, Tag, Trash2, X,
+  Bell, BellOff, Check, ChevronDown, Copy, Fingerprint, History, House, Pencil, Radar, ShieldAlert, ShieldCheck, Tag, Trash2, X,
   Clock, Code2, CircleHelp,
 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -90,6 +90,7 @@ function DeviceBody({ id, onClose }: { id: number; onClose: () => void }) {
               </Badge>
               {d.trusted ? <Badge tone="brand"><ShieldCheck className="h-3 w-3" />Trusted</Badge> : <Badge tone="amber">Not yet trusted</Badge>}
               {d.risk_score > 0 && <Badge tone={d.risk_score >= 30 ? "red" : "amber"}><ShieldAlert className="h-3 w-3" />Risk {d.risk_score}</Badge>}
+              {d.notify && <Badge tone="cyan"><Bell className="h-3 w-3" />Notifying</Badge>}
               {d.random_mac && <Badge tone="pink">Private MAC</Badge>}
             </div>
           </div>
@@ -101,6 +102,11 @@ function DeviceBody({ id, onClose }: { id: number; onClose: () => void }) {
           <Button size="sm" variant={d.trusted ? "secondary" : "primary"} icon={<ShieldCheck className="h-4 w-4" />} onClick={() => patch.mutate({ trusted: !d.trusted })}>
             {d.trusted ? "Untrust" : "Mark as trusted"}
           </Button>
+          <Tip content={d.notify ? "Stop online/offline notifications for this device" : "Get a push when this device goes offline or comes back online"}>
+            <Button size="sm" variant={d.notify ? "secondary" : "outline"} icon={d.notify ? <BellOff className="h-4 w-4" /> : <Bell className="h-4 w-4" />} onClick={() => patch.mutate({ notify: !d.notify })}>
+              {d.notify ? "Stop notifying" : "Notify me"}
+            </Button>
+          </Tip>
           <Button size="sm" variant="outline" loading={rescan.isPending} disabled={scanning || !d.ip} icon={<Radar className={cn("h-4 w-4", scanning && "animate-scan")} />} onClick={() => rescan.mutate()}>
             {scanning ? "Scanning…" : "Deep scan"}
           </Button>

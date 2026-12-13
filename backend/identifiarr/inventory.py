@@ -84,6 +84,7 @@ def device_dict(d: Device, network: Network | None = None) -> dict[str, Any]:
         "random_mac": d.random_mac,
         "is_infrastructure": d.is_infrastructure,
         "ha_tracking": d.ha_tracking,
+        "notify": d.notify,
         "first_seen": d.first_seen,
         "last_seen": d.last_seen,
         "risk_score": d.risk_score,
@@ -351,6 +352,7 @@ async def _merge_into(session: AsyncSession, src: Device, dst: Device) -> None:
             setattr(dst, attr, getattr(src, attr))
     dst.first_seen = min(dst.first_seen, src.first_seen)
     dst.trusted = dst.trusted or src.trusted
+    dst.notify = dst.notify or src.notify
     await session.flush()
     await session.delete(src)
 
@@ -364,8 +366,8 @@ async def mark_offline(offline_after_s: int) -> list[dict[str, Any]]:
             for dev in rows:
                 dev.online = False
                 session.add(PresenceSample(device_id=dev.id, online=False))
-                add_event(session, "offline", f"{dev.name or dev.hostname or dev.ip or dev.mac} went offline", dev,
-                          "warning" if dev.trusted else "info")
+                add_event(session, "offline", f"{display_name(dev)} went offline", dev,
+                          "warning" if dev.notify else "info")
                 went.append(device_dict(dev))
             await session.commit()
     for d in went:

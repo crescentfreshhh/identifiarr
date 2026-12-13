@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowDownUp, LayoutGrid, List, MonitorSmartphone, Search, ShieldCheck, Trash2, X } from "lucide-react";
+import { ArrowDownUp, Bell, BellOff, LayoutGrid, List, MonitorSmartphone, Search, ShieldCheck, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -174,6 +174,7 @@ export default function Devices() {
                             <div className="flex items-center gap-1.5">
                               <span className="max-w-[220px] truncate font-medium">{d.display_name}</span>
                               {d.trusted && <ShieldCheck className="h-3.5 w-3.5 text-brand-500" />}
+                              {d.notify && <Bell className="h-3.5 w-3.5 text-cyan-500" />}
                             </div>
                             <div className="flex gap-1">{d.tags?.slice(0, 3).map((t) => <span key={t} className="text-[10px] text-slate-400">#{t}</span>)}</div>
                           </div>
@@ -212,6 +213,8 @@ export default function Devices() {
             <span className="text-sm font-medium">{selected.size} selected</span>
             <Button size="sm" variant="primary" icon={<ShieldCheck className="h-4 w-4" />} onClick={() => bulk.mutate({ trusted: true })}>Trust</Button>
             <Button size="sm" onClick={() => bulk.mutate({ trusted: false })}>Untrust</Button>
+            <Button size="sm" icon={<Bell className="h-4 w-4" />} onClick={() => bulk.mutate({ notify: true })}>Notify on</Button>
+            <Button size="sm" icon={<BellOff className="h-4 w-4" />} onClick={() => bulk.mutate({ notify: false })}>Notify off</Button>
             <Button size="sm" onClick={() => { const t = prompt("Tag to add"); if (t) bulk.mutate({ add_tags: [t] }); }}>Add tag</Button>
             <Button size="sm" variant="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => confirm(`Forget ${selected.size} devices?`) && bulk.mutate({ delete: true })}>Forget</Button>
             <Button size="icon" variant="ghost" onClick={() => setSelected(new Set())} aria-label="Clear selection"><X className="h-4 w-4" /></Button>
@@ -246,6 +249,7 @@ function DeviceCard({ d, onClick }: { d: Device; onClick: () => void }) {
           <div className="flex items-center gap-1.5">
             <span className="truncate font-medium">{d.display_name}</span>
             {d.trusted && <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-brand-500" />}
+            {d.notify && <Bell className="h-3.5 w-3.5 shrink-0 text-cyan-500" />}
           </div>
           <div className="text-xs text-slate-500">{m.label}</div>
         </div>
