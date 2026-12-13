@@ -36,9 +36,11 @@ Network discovery, device fingerprinting and topology mapping, built for Unraid.
 
 ## Install on Unraid
 
-1. In Unraid go to **Docker → Add Container** and paste this into **Template**:
-   `https://raw.githubusercontent.com/crescentfreshhh/identifiarr/main/unraid/identifiarr.xml`
-   (or save `unraid/identifiarr.xml` to `/boot/config/plugins/dockerMan/templates-user/`).
+1. Put the template on your flash drive by running this from the Unraid terminal:
+   ```bash
+   wget -O /boot/config/plugins/dockerMan/templates-user/my-identifiarr.xml https://raw.githubusercontent.com/crescentfreshhh/identifiarr/main/unraid/identifiarr.xml
+   ```
+   Then go to **Docker → Add Container** and choose **Identifiarr** from the **Template** dropdown (under *User templates*).
 2. Leave **Network Type: Host**. Host networking plus `NET_ADMIN`/`NET_RAW` (already in *Extra Parameters*) are required for ARP scanning and passive listening.
 3. Apply, then open the WebUI at `http://<unraid-ip>:8484`.
 4. The setup wizard walks you through:
