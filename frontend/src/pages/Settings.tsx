@@ -6,7 +6,7 @@ import { Badge, Button, Card, CardHeader, Field, Select, Switch } from "../compo
 import { useSettings } from "../hooks/queries";
 import { api } from "../lib/api";
 import type { Settings } from "../lib/types";
-import { cn, timeAgo } from "../lib/utils";
+import { cn, copyText, timeAgo } from "../lib/utils";
 
 const TABS = [
   { id: "scanning", label: "Scanning", icon: Radar },
@@ -234,7 +234,7 @@ function Account() {
           {created && (
             <div className="rounded-xl bg-emerald-500/10 p-3 text-sm">
               <div className="font-medium text-emerald-700 dark:text-emerald-300">Copy your new token now: it won't be shown again.</div>
-              <button className="mono mt-2 flex w-full items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 text-left dark:bg-ink-900" onClick={() => { navigator.clipboard?.writeText(created); toast.success("Copied"); }}>
+              <button className="mono mt-2 flex w-full items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 text-left dark:bg-ink-900" onClick={async () => { (await copyText(created)) ? toast.success("Copied") : toast.error("Couldn't copy: select the text and press Ctrl+C"); }}>
                 <span className="truncate">{created}</span><Copy className="h-4 w-4 shrink-0" />
               </button>
             </div>

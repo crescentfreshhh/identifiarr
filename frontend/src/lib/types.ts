@@ -34,6 +34,24 @@ export interface Evidence {
   reason: string;
 }
 
+export interface Guide {
+  summary: string;
+  steps: string[];
+  commands: string[];
+  verify: string | null;
+  link: string | null;
+}
+
+export interface Remediation {
+  kind: "risk" | "update";
+  platform: string;
+  detected_platform: string;
+  platform_label: string;
+  guide: Guide;
+  alternatives: { platform: string; label: string; guide: Guide }[];
+  update?: Guide;
+}
+
 export interface Service {
   port: number;
   protocol: string;
@@ -45,6 +63,7 @@ export interface Service {
   cves: { id: string; cvss: number | null; severity: string | null; summary: string; kev?: boolean }[];
   first_seen: string;
   last_seen: string;
+  remediation?: Remediation | null;
 }
 
 export interface DeviceDetail extends Device {

@@ -41,3 +41,40 @@ export function confidenceTone(c: number) {
   if (c >= 0.45) return "text-amber-500";
   return "text-rose-500";
 }
+
+/**
+ * Copy text to the clipboard. navigator.clipboard only exists on HTTPS/localhost,
+ * and Identifiarr is usually opened over plain http://<unraid-ip>, so fall back
+ * to a hidden textarea + execCommand("copy").
+ */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (window.isSecureContext && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fall through to legacy path */
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.top = "0";
+  ta.style.left = "0";
+  ta.style.opacity = "0";
+  // Radix dialogs trap focus; append inside the open dialog when there is one.
+  const host = (document.activeElement?.closest("[role=dialog]") as HTMLElement | null) ?? document.body;
+  host.appendChild(ta);
+  ta.focus();
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  host.removeChild(ta);
+  return ok;
+}

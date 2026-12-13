@@ -2,15 +2,15 @@ import * as Popover from "@radix-ui/react-popover";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Bell, BellOff, Check, ChevronDown, Copy, Fingerprint, History, House, Pencil, Radar, ShieldAlert, ShieldCheck, Tag, Trash2, X,
-  Clock, Code2, CircleHelp,
+  Clock, Code2, CircleHelp, Wrench, ExternalLink, CircleCheck,
 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useDevice, useNetworks } from "../hooks/queries";
 import { api } from "../lib/api";
 import { SELECTABLE_TYPES, TypeIcon, typeMeta } from "../lib/deviceTypes";
-import type { DeviceDetail, Evidence } from "../lib/types";
-import { cn, fmtDate, parseTs, timeAgo } from "../lib/utils";
+import type { DeviceDetail, Evidence, Guide, Remediation } from "../lib/types";
+import { cn, copyText, fmtDate, parseTs, timeAgo } from "../lib/utils";
 import { useLiveState } from "./Layout";
 import { Badge, Bar, Button, ConfidenceRing, Sheet, Skeleton, Switch, Tip } from "./ui";
 
@@ -123,7 +123,7 @@ function DeviceBody({ id, onClose }: { id: number; onClose: () => void }) {
         <Facts d={d} />
         <Identification d={d} />
         <Uptime d={d} />
-        <Ports d={d} />
+        <Ports d={d} onRescan={() => rescan.mutate()} scanning={scanning || rescan.isPending} />
         <Organize d={d} onPatch={(b) => patch.mutate(b)} />
         <HistorySection d={d} />
         <RawObservations d={d} />
@@ -152,9 +152,9 @@ function Copyable({ value, mono = true }: { value: string | null; mono?: boolean
   return (
     <button
       className={cn("group inline-flex max-w-full items-center gap-1.5 truncate text-left hover:text-brand-500", mono && "mono")}
-      onClick={() => {
-        navigator.clipboard?.writeText(value);
-        toast.success("Copied", { description: value, duration: 1500 });
+      onClick={async () => {
+        if (await copyText(value)) toast.success("Copied", { description: value, duration: 1500 });
+        else toast.error("Couldn't copy: select the text and press Ctrl+C");
       }}
     >
       <span className="truncate">{value}</span>
@@ -316,13 +316,23 @@ function Uptime({ d }: { d: DeviceDetail }) {
 
 const RISK_TONE: Record<string, "slate" | "amber" | "red" | "brand"> = { info: "slate", low: "brand", medium: "amber", high: "red", critical: "red" };
 
-function Ports({ d }: { d: DeviceDetail }) {
+function Ports({ d, onRescan, scanning }: { d: DeviceDetail; onRescan: () => void; scanning: boolean }) {
   const [openCve, setOpenCve] = useState<number | null>(null);
+  const [openFix, setOpenFix] = useState<number | null>(null);
+  const fixable = d.services.filter((s) => s.remediation).length;
   return (
     <Section
       title={`Open ports & services (${d.services.length})`}
       icon={<ShieldAlert className="h-4 w-4" />}
-      action={<span className="text-xs text-slate-400">{d.last_port_scan ? `Scanned ${timeAgo(d.last_port_scan)}` : "Not scanned yet"}</span>}
+      action={
+        fixable ? (
+          <span className="flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400">
+            <Wrench className="h-3.5 w-3.5" />{fixable} to fix: click the wrench for instructions
+          </span>
+        ) : (
+          <span className="text-xs text-slate-400">{d.last_port_scan ? `Scanned ${timeAgo(d.last_port_scan)}` : "Not scanned yet"}</span>
+        )
+      }
     >
       {d.services.length === 0 ? (
         <div className="card p-4 text-sm text-slate-500">
@@ -330,47 +340,147 @@ function Ports({ d }: { d: DeviceDetail }) {
         </div>
       ) : (
         <div className="card divide-y divide-slate-100 overflow-hidden dark:divide-white/[0.05]">
-          {d.services.map((s) => (
-            <div key={`${s.port}/${s.protocol}`}>
-              <div className="flex items-center gap-3 px-4 py-2.5">
-                <span className="mono w-20 shrink-0 font-semibold">
-                  {s.port}
-                  <span className="text-slate-400">/{s.protocol}</span>
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm">{s.name || "unknown"}</div>
-                  {(s.product || s.version) && <div className="truncate text-xs text-slate-500">{[s.product, s.version].filter(Boolean).join(" ")}</div>}
+          {d.services.map((s) => {
+            const fix = s.remediation;
+            return (
+              <div key={`${s.port}/${s.protocol}`}>
+                <div className="flex items-center gap-3 px-4 py-2.5">
+                  <span className="mono w-20 shrink-0 font-semibold">
+                    {s.port}
+                    <span className="text-slate-400">/{s.protocol}</span>
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm">{s.name || "unknown"}</div>
+                    {(s.product || s.version) && <div className="truncate text-xs text-slate-500">{[s.product, s.version].filter(Boolean).join(" ")}</div>}
+                  </div>
+                  {s.risk && s.risk !== "info" && (
+                    <Tip
+                      content={
+                        <div className="space-y-1">
+                          <div>{s.risk_reason}</div>
+                          {fix && <div className="font-medium text-emerald-300">Fix: {fix.guide.summary}</div>}
+                          {fix && <div className="text-slate-400">Click for step-by-step instructions</div>}
+                        </div>
+                      }
+                    >
+                      <button onClick={() => fix && setOpenFix(openFix === s.port ? null : s.port)}>
+                        <Badge tone={RISK_TONE[s.risk]}>{s.risk}</Badge>
+                      </button>
+                    </Tip>
+                  )}
+                  {s.cves.length > 0 && (
+                    <button onClick={() => setOpenCve(openCve === s.port ? null : s.port)}>
+                      <Badge tone="red">{s.cves.length} CVE{s.cves.length > 1 ? "s" : ""}</Badge>
+                    </button>
+                  )}
+                  {fix && (
+                    <Tip content={`How to fix: ${fix.guide.summary}`}>
+                      <Button size="icon" variant={openFix === s.port ? "secondary" : "ghost"} className="h-8 w-8" aria-label="How to fix" onClick={() => setOpenFix(openFix === s.port ? null : s.port)}>
+                        <Wrench className="h-4 w-4" />
+                      </Button>
+                    </Tip>
+                  )}
                 </div>
-                {s.risk && s.risk !== "info" && (
-                  <Tip content={s.risk_reason}>
-                    <span><Badge tone={RISK_TONE[s.risk]}>{s.risk}</Badge></span>
-                  </Tip>
-                )}
-                {s.cves.length > 0 && (
-                  <button onClick={() => setOpenCve(openCve === s.port ? null : s.port)}>
-                    <Badge tone="red">{s.cves.length} CVE{s.cves.length > 1 ? "s" : ""}</Badge>
-                  </button>
+                {openFix === s.port && fix && <FixPanel fix={fix} port={s.port} onRescan={onRescan} scanning={scanning} />}
+                {openCve === s.port && (
+                  <div className="space-y-2 bg-rose-500/[0.03] px-4 py-3">
+                    {s.cves.slice(0, 10).map((c) => (
+                      <a key={c.id} href={`https://nvd.nist.gov/vuln/detail/${c.id}`} target="_blank" rel="noreferrer" className="block rounded-lg p-2 hover:bg-white dark:hover:bg-white/[0.04]">
+                        <div className="flex items-center gap-2 text-xs">
+                          <span className="mono font-semibold">{c.id}</span>
+                          {c.cvss != null && <Badge tone={c.cvss >= 9 ? "red" : c.cvss >= 7 ? "amber" : "slate"}>CVSS {c.cvss}</Badge>}
+                          {c.kev && <Badge tone="red">Actively exploited</Badge>}
+                        </div>
+                        <p className="mt-1 line-clamp-2 text-xs text-slate-500">{c.summary}</p>
+                      </a>
+                    ))}
+                  </div>
                 )}
               </div>
-              {openCve === s.port && (
-                <div className="space-y-2 bg-rose-500/[0.03] px-4 py-3">
-                  {s.cves.slice(0, 10).map((c) => (
-                    <a key={c.id} href={`https://nvd.nist.gov/vuln/detail/${c.id}`} target="_blank" rel="noreferrer" className="block rounded-lg p-2 hover:bg-white dark:hover:bg-white/[0.04]">
-                      <div className="flex items-center gap-2 text-xs">
-                        <span className="mono font-semibold">{c.id}</span>
-                        {c.cvss != null && <Badge tone={c.cvss >= 9 ? "red" : c.cvss >= 7 ? "amber" : "slate"}>CVSS {c.cvss}</Badge>}
-                        {c.kev && <Badge tone="red">Actively exploited</Badge>}
-                      </div>
-                      <p className="mt-1 line-clamp-2 text-xs text-slate-500">{c.summary}</p>
-                    </a>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </Section>
+  );
+}
+
+function FixPanel({ fix, port, onRescan, scanning }: { fix: Remediation; port: number; onRescan: () => void; scanning: boolean }) {
+  const options = [{ platform: fix.platform, label: fix.platform_label, guide: fix.guide }, ...fix.alternatives];
+  const [sel, setSel] = useState(fix.platform);
+  const cur = options.find((o) => o.platform === sel) ?? options[0];
+  return (
+    <div className="space-y-3 border-t border-emerald-500/20 bg-emerald-500/[0.04] px-4 py-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="flex items-center gap-1.5 text-sm font-semibold">
+          <Wrench className="h-4 w-4 text-emerald-500" />
+          {fix.kind === "update" ? "How to patch" : `How to fix port ${port}`}
+        </span>
+        <span className="text-xs text-slate-500">Instructions for</span>
+        <select value={sel} onChange={(e) => setSel(e.target.value)} className="h-7 rounded-lg border border-slate-200 bg-white px-2 text-xs dark:border-white/10 dark:bg-ink-900">
+          {options.map((o) => (
+            <option key={o.platform} value={o.platform}>
+              {o.label}{o.platform === fix.detected_platform ? " (detected)" : ""}
+            </option>
+          ))}
+        </select>
+      </div>
+      <GuideView g={cur.guide} />
+      {fix.update && (
+        <div className="rounded-xl border border-rose-500/20 bg-rose-500/[0.04] p-3">
+          <div className="mb-1 text-xs font-semibold text-rose-600 dark:text-rose-400">Also patch the known vulnerabilities</div>
+          <GuideView g={fix.update} compact />
+        </div>
+      )}
+      <div className="flex justify-end">
+        <Button size="sm" variant="outline" loading={scanning} icon={<Radar className="h-4 w-4" />} onClick={onRescan}>
+          Deep scan to confirm it's fixed
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function GuideView({ g, compact }: { g: Guide; compact?: boolean }) {
+  return (
+    <div className="space-y-2.5">
+      {!compact && <p className="text-sm font-medium">{g.summary}</p>}
+      <ol className="list-decimal space-y-1.5 pl-5 text-sm text-slate-700 dark:text-slate-300">
+        {g.steps.map((st, i) => <li key={i}>{st}</li>)}
+      </ol>
+      {g.commands.map((c, i) => <CommandBlock key={i} cmd={c} />)}
+      {g.verify && (
+        <div className="flex items-start gap-1.5 text-xs text-slate-500">
+          <CircleCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />{g.verify}
+        </div>
+      )}
+      {g.link && (
+        <a href={g.link} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-brand-500 hover:underline">
+          Official documentation <ExternalLink className="h-3 w-3" />
+        </a>
+      )}
+    </div>
+  );
+}
+
+function CommandBlock({ cmd }: { cmd: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="group relative">
+      <pre className="mono overflow-x-auto whitespace-pre rounded-lg bg-slate-900 py-2.5 pl-3 pr-10 text-[12px] text-slate-100 dark:bg-black/50">{cmd}</pre>
+      <button
+        onClick={async () => {
+          if (await copyText(cmd)) {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+          } else toast.error("Couldn't copy: select the text and press Ctrl+C");
+        }}
+        className="absolute right-1.5 top-1.5 rounded-md bg-slate-900 p-1.5 text-slate-400 shadow-[-8px_0_8px_rgb(15_23_42)] hover:text-white dark:bg-ink-950 dark:shadow-[-8px_0_8px_rgb(7_8_13)]"
+        aria-label="Copy command"
+      >
+        {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+      </button>
+    </div>
   );
 }
 

@@ -15,6 +15,7 @@ from ..db.session import get_session
 from ..fingerprint.types import DEVICE_TYPES, INFRASTRUCTURE_TYPES
 from ..inventory import _lock, device_dict
 from ..scheduler import scanner
+from ..security import remediation
 
 router = APIRouter(prefix="/api/devices", tags=["devices"], dependencies=[Depends(require_user)])
 
@@ -49,7 +50,10 @@ async def get_device(device_id: int, session: AsyncSession = Depends(get_session
     out["services"] = [
         {"port": s.port, "protocol": s.protocol, "name": s.name, "product": s.product, "version": s.version,
          "risk": s.risk, "risk_reason": s.risk_reason, "cves": s.cves or [], "first_seen": s.first_seen,
-         "last_seen": s.last_seen}
+         "last_seen": s.last_seen,
+         "remediation": remediation.guide_for(
+             {"port": s.port, "name": s.name, "product": s.product, "version": s.version, "risk": s.risk,
+              "cves": s.cves}, d.os, d.user_type or d.device_type, d.user_vendor or d.vendor)}
         for s in (await session.execute(select(Service).where(Service.device_id == d.id).order_by(Service.port))).scalars()
     ]
     out["addresses"] = [
