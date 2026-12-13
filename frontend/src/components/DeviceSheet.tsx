@@ -736,7 +736,7 @@ function TypePicker({ value, auto, onChange }: { value: string; auto: string | n
 function FingerbankChip({ fb, contributed }: { fb?: import("../lib/types").FingerbankState | null; contributed: boolean }) {
   if (contributed) return null; // already shown as a contributing source
   const text = !fb
-    ? "Fingerbank: not checked (only unknown/uncertain devices are looked up)"
+    ? "Fingerbank: not checked yet (off, outside the lookup scope, or waiting for the next run)"
     : fb.state === "no_match"
       ? `Fingerbank: checked ${timeAgo(fb.checked_at)}, not in its database`
       : `Fingerbank: ${fb.name}`;

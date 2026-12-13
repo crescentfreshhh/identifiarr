@@ -24,9 +24,11 @@ def oui_only(mac: str | None) -> str | None:
     return ":".join([h[0:2], h[2:4], h[4:6], "00", "00", "00"])
 
 
-def build_query(mac: str | None, dhcp: dict[str, Any], hostname: str | None) -> dict[str, str]:
+def build_query(mac: str | None, dhcp: dict[str, Any], hostname: str | None,
+                random_mac: bool = False) -> dict[str, str]:
     q = {
-        "mac": oui_only(mac),
+        # A randomized (private) MAC's prefix isn't a manufacturer, so it's useless to send.
+        "mac": None if random_mac else oui_only(mac),
         "dhcp_fingerprint": dhcp.get("prl"),
         "dhcp_vendor": dhcp.get("vendor_class"),
         "hostname": hostname,

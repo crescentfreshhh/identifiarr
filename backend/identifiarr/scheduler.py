@@ -653,11 +653,14 @@ class Scanner:
             self.fingerbank_status = {"state": "disabled"}
             return 0
         cutoff = utcnow() - timedelta(days=30)
-        eligible = skipped_no_mac = cached = 0
+        eligible = skipped_no_mac = skipped_private = cached = 0
         todo = []
+        scope = cfg.get("fingerbank.scope") or "all"
         async with sessionmaker()() as s:
             devs = [d for d in (await s.execute(select(Device))).scalars()
-                    if not d.user_type and ((d.device_type or "unknown") == "unknown" or d.confidence < 0.5)]
+                    if not d.user_type and fingerbank_eligible(d, scope)]
+            # Most in need first, so the per-pass limit is spent where it helps most.
+            devs.sort(key=lambda d: ((d.device_type or "unknown") not in ("unknown", "iot"), d.confidence))
             for d in devs:
                 eligible += 1
                 if not d.mac:
@@ -671,8 +674,13 @@ class Scanner:
                     continue
                 dhcp = {o.key: o.value for o in (await s.execute(select(Observation).where(
                     Observation.device_id == d.id, Observation.source == "dhcp"))).scalars()}
-                todo.append((d.ip, d.mac, fingerbank.build_query(d.mac, dhcp, d.hostname)))
-        status = {"state": "running", "eligible": eligible, "skipped_no_mac": skipped_no_mac, "cached": cached,
+                query = fingerbank.build_query(d.mac, dhcp, d.hostname, random_mac=d.random_mac)
+                if not query:
+                    skipped_private += 1
+                    continue
+                todo.append((d.ip, d.mac, query))
+        status = {"state": "running", "scope": scope, "eligible": eligible, "skipped_no_mac": skipped_no_mac,
+                  "skipped_private": skipped_private, "cached": cached,
                   "queued": len(todo), "lookups": 0, "matched": 0, "no_match": 0, "error": None,
                   "last_run": utcnow()}
         self.fingerbank_status = status
@@ -782,5 +790,14 @@ _TOP100 = {7, 9, 13, 21, 22, 23, 25, 26, 37, 53, 79, 80, 81, 88, 106, 110, 111, 
            3128, 3306, 3389, 3986, 4899, 5000, 5009, 5051, 5060, 5101, 5190, 5357, 5432, 5631, 5666, 5800, 5900,
            6000, 6001, 6646, 7070, 8000, 8008, 8009, 8080, 8081, 8443, 8888, 9100, 9999, 10000, 32768, 49152,
            49153, 49154, 49155, 49156, 49157}
+
+def fingerbank_eligible(d: Device, scope: str) -> bool:
+    dtype = d.device_type or "unknown"
+    if scope == "unknown":
+        return dtype == "unknown" or d.confidence < 0.5
+    if scope == "uncertain":
+        return dtype in ("unknown", "iot") or d.confidence < 0.75
+    return True  # "all": every device you haven't labelled yourself
+
 
 scanner = Scanner()

@@ -37,6 +37,7 @@ DEFAULTS: dict[str, Any] = {
     "pihole.url": "",
     "pihole.password": "",
     "fingerbank.enabled": False,
+    "fingerbank.scope": "all",  # all | uncertain | unknown
     "fingerbank.api_key": "",
     "security.cve_enabled": True,
     "nvd.api_key": "",

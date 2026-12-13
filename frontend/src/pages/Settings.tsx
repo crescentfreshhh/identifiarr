@@ -326,7 +326,7 @@ function Integrations({ s, set, dirty, onSave }: P & { dirty: boolean; onSave: (
       <Card>
         <CardHeader
           title="Fingerbank (optional, online)"
-          subtitle="A large public database of device fingerprints. Used only for devices that are still unknown or uncertain, at most once a month per device."
+          subtitle="A large public database of device fingerprints. Each device is looked up at most once a month, and its answer is weighed together with everything else Identifiarr knows."
           icon={<Fingerprint className="h-4 w-4" />}
           action={<Switch checked={s["fingerbank.enabled"]} onChange={(v) => set("fingerbank.enabled", v)} />}
         />
@@ -335,6 +335,17 @@ function Integrations({ s, set, dirty, onSave }: P & { dirty: boolean; onSave: (
           <div className="rounded-xl bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
             <b>What is sent to Fingerbank:</b> the first half of the MAC address (the manufacturer prefix only, the rest is zeroed), the DHCP fingerprint, the DHCP vendor class and the device's hostname. No IP addresses, full MACs or traffic.
           </div>
+          <Field label="Look up" hint="Devices you've labelled yourself are never sent." className="sm:col-span-2">
+            <Select
+              value={s["fingerbank.scope"] || "all"}
+              onChange={(v) => set("fingerbank.scope", v)}
+              options={[
+                { value: "all", label: "All devices (recommended): Fingerbank's opinion is added to every identification" },
+                { value: "uncertain", label: "Unknown, generic (\"IoT device\") or less than 75% confident" },
+                { value: "unknown", label: "Only unknown devices or less than 50% confident" },
+              ]}
+            />
+          </Field>
           <ResultLine r={fb.data} />
           <FingerbankStatus st={fst} enabled={!!s["fingerbank.enabled"]} hasKey={!!s["fingerbank.api_key"]} dirty={dirty} />
           <div className="flex flex-wrap gap-2 sm:col-span-2">
@@ -368,10 +379,11 @@ function FingerbankStatus({ st, enabled, hasKey, dirty }: { st: any; enabled: bo
     tone = st.error ? "bg-rose-500/10 text-rose-700 dark:text-rose-300" : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
     text = (
       <>
-        Last run {timeAgo(st.last_run)}: {st.eligible} unknown/uncertain devices · {st.lookups} looked up · {st.matched} identified
+        Last run {timeAgo(st.last_run)}: {st.eligible} devices in scope · {st.lookups} looked up · {st.matched} identified
         {st.no_match ? ` · ${st.no_match} not in Fingerbank` : ""}
         {st.cached ? ` · ${st.cached} already checked this month` : ""}
         {st.skipped_no_mac ? ` · ${st.skipped_no_mac} skipped (no MAC address: devices on routed VLANs)` : ""}
+        {st.skipped_private ? ` · ${st.skipped_private} skipped (private/randomized MAC with no hostname or DHCP fingerprint yet)` : ""}
         {st.remaining ? ` · ${st.remaining} more next run` : ""}
         {st.next_run ? `. Next run ${inMinutes(st.next_run)}.` : "."}
         <div className="mt-1.5 flex flex-wrap gap-3">

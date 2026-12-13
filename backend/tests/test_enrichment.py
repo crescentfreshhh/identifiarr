@@ -242,3 +242,38 @@ _real_sleep = asyncio.sleep
 
 async def _no_sleep(*_a, **_k):
     await _real_sleep(0)
+
+
+async def test_fingerbank_scope_and_private_macs(authed, monkeypatch):
+    from identifiarr import settings_store
+    from identifiarr.scheduler import scanner
+
+    calls = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append(json.loads(req.content))
+        return httpx.Response(404)
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **kw: real(*a, **{**kw, "transport": httpx.MockTransport(handler)}))
+    monkeypatch.setattr(asyncio, "sleep", _no_sleep)
+    await authed.post("/api/networks", json={"name": "LAN", "cidr": "10.3.0.0/24"})
+    # Well identified device (Raspberry Pi with DHCP) and two private-MAC IoT devices.
+    await record(Sighting(source="dhcp", mac="B8:27:EB:00:00:01", ip="10.3.0.10", hostname="raspberrypi",
+                          data={"prl": "1,28,2,3,15,6,119,12,44,47,26,121,42"}))
+    await record(Sighting(source="dhcp", mac="DA:A1:19:00:00:02", ip="10.3.0.11", hostname="ESP_ABC123",
+                          data={"prl": "1,3,28,6"}))
+    await record(Sighting(source="arp", mac="DA:A1:19:00:00:03", ip="10.3.0.12"))  # private MAC, no clues
+
+    await settings_store.update({"fingerbank.api_key": "k", "fingerbank.enabled": True, "fingerbank.scope": "unknown"})
+    await scanner.fingerbank_pass()
+    assert scanner.fingerbank_status["eligible"] < 3  # the Raspberry Pi is confidently identified
+
+    calls.clear()
+    await settings_store.update({"fingerbank.scope": "all"})
+    await scanner.fingerbank_pass()
+    st = scanner.fingerbank_status
+    assert st["eligible"] == 3 and st["skipped_private"] == 1
+    assert any(c.get("mac") == "b8:27:eb:00:00:00" for c in calls)
+    priv = next(c for c in calls if c.get("hostname") == "ESP_ABC123")
+    assert "mac" not in priv  # randomized MAC prefix is never sent
