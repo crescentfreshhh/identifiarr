@@ -16,14 +16,18 @@ from .alerts import engine as alerts
 from .bus import bus
 from .config import get_settings
 from .crypto import decrypt
-from .db.models import Device, Event, Network, PresenceSample, Service, SnmpTarget, StatSample, utcnow
+from .db.models import (
+    Device, Event, Network, Observation, PresenceSample, Service, SnmpTarget, StatSample, utcnow,
+)
 from .db.session import sessionmaker
-from .discovery import arp, nmap_scan, ssdp, snmp
+from .discovery import arp, http_probe, nmap_scan, os_hints, snmp, ssdp, unicast_mdns, vendor_probes
 from .discovery.mdns import MdnsWatcher
 from .discovery.netbios import query as nbstat
 from .discovery.netbios import reverse_dns
 from .fingerprint import oui
+from .integrations import fingerbank
 from .integrations.mqtt import bridge as mqtt_bridge
+from .integrations.pihole import Pihole, PiholeError
 from .inventory import Sighting
 from .passive.sniffer import PassiveSniffer
 from .security import cve, exposure
@@ -45,6 +49,11 @@ class Scanner:
         self._sweep_lock = asyncio.Lock()
         self._snmp_lock = asyncio.Lock()
         self.self_device_id: int | None = None
+        self._enriched: dict[int, float] = {}
+        self._snmp_public_done: dict[int, float] = {}
+        self._enrich_lock = asyncio.Lock()
+        self.pihole_status: dict[str, Any] = {}
+        self.fingerbank_status: dict[str, Any] = {}
 
     # ------------------------------------------------------------------ jobs
     def _job(self, name: str, status: str, progress: float | None = None, message: str = "") -> None:
@@ -87,6 +96,9 @@ class Scanner:
         self._spawn(self._loop("snmp", self.poll_snmp, lambda c: c["scan.snmp_interval"], initial_delay=8))
         self._spawn(self._loop("ssdp", self.ssdp_discover, lambda c: 900, initial_delay=15))
         self._spawn(self._loop("maintenance", self.maintenance, lambda c: 300, initial_delay=60))
+        self._spawn(self._loop("enrich", self.enrich_all, lambda c: c["scan.enrich_interval"], initial_delay=45))
+        self._spawn(self._loop("vendor", self.vendor_sweep, lambda c: 300, initial_delay=20))
+        self._spawn(self._loop("pihole", self.pihole_poll, lambda c: 900, initial_delay=30))
         self._spawn(self._deep_scan_scheduler())
         self._spawn(self._event_pump())
         for i in range(2):
@@ -317,6 +329,11 @@ class Scanner:
     async def _maybe_quick_scan(self, device_id: int) -> None:
         if await settings_store.get("scan.quick_ports_on_new"):
             self.queue_port_scan(device_id, deep=False)
+        await asyncio.sleep(5)
+        try:
+            await self.enrich_device(device_id, force=True)
+        except Exception:
+            log.exception("Enrichment of new device %s failed", device_id)
 
     def queue_port_scan(self, device_id: int, deep: bool) -> bool:
         if device_id in self._queued:
@@ -357,6 +374,10 @@ class Scanner:
             return
         await self.apply_port_results(device_id, res, deep, had_scan)
         self._job(job, "done", 1, f"{ip}: {len(res.ports)} open ports")
+        try:
+            await self.enrich_device(device_id, force=True)
+        except Exception:
+            log.exception("Post-scan enrichment of %s failed", device_id)
         if deep and cfg.get("security.cve_enabled"):
             await self.cve_check(device_id)
 
@@ -467,6 +488,197 @@ class Scanner:
         self._job("deep", "done", 1, f"Queued {n} device(s) for deep scans")
         return n
 
+    # ------------------------------------------------------------ enrichment
+    async def enrich_all(self, only_unknown: bool = False) -> int:
+        async with sessionmaker()() as s:
+            q = select(Device).where(Device.online.is_(True), Device.ip.is_not(None))
+            devs = list((await s.execute(q)).scalars())
+        if only_unknown:
+            devs = [d for d in devs if not d.user_type and ((d.device_type or "unknown") == "unknown" or d.confidence < 0.5)]
+        if not devs:
+            return 0
+        self._job("enrich", "running", 0, f"Fingerprinting {len(devs)} devices")
+        sem = asyncio.Semaphore(16)
+        done = 0
+
+        async def one(d: Device) -> None:
+            nonlocal done
+            async with sem:
+                try:
+                    await self.enrich_device(d.id, force=only_unknown)
+                except Exception:
+                    log.exception("Enrichment of %s failed", d.ip)
+                done += 1
+                if done % 10 == 0:
+                    self._job("enrich", "running", done / len(devs), f"Fingerprinted {done}/{len(devs)} devices")
+
+        await asyncio.gather(*(one(d) for d in devs))
+        await self.fingerbank_pass()
+        self._job("enrich", "done", 1, f"Fingerprinted {len(devs)} devices")
+        return len(devs)
+
+    async def enrich_device(self, device_id: int, force: bool = False) -> None:
+        loop = asyncio.get_running_loop()
+        if not force and loop.time() - self._enriched.get(device_id, -1e9) < 6 * 3600:
+            return
+        self._enriched[device_id] = loop.time()
+        cfg = await settings_store.get_all()
+        async with sessionmaker()() as s:
+            dev = await s.get(Device, device_id)
+            if not dev or not dev.ip:
+                return
+            ip, mac = dev.ip, dev.mac
+            ports = set((await s.execute(select(Service.port).where(Service.device_id == device_id))).scalars())
+            scanned = dev.last_port_scan is not None
+            is_snmp_target = (await s.execute(select(SnmpTarget.id).where(SnmpTarget.host == ip))).first() is not None
+
+        async def rec(source: str, data: dict[str, Any], hostname: str | None = None) -> None:
+            data = {k: v for k, v in data.items() if v not in (None, "", [], {})}
+            if data or hostname:
+                await inventory.record(Sighting(source=source, ip=ip, mac=mac, hostname=hostname, data=data,
+                                                alive=False))
+
+        tasks = []
+        if cfg.get("scan.unicast_mdns"):
+            async def mdns_job():
+                res = await unicast_mdns.query_mdns(ip)
+                if res:
+                    await rec("mdns", {k: res[k] for k in ("services", "txt", "instances") if k in res},
+                              res.get("hostname"))
+                name = await unicast_mdns.query_llmnr(ip)
+                if name:
+                    await rec("llmnr", {"name": name}, name)
+            tasks.append(mdns_job())
+        if cfg.get("scan.os_hints"):
+            async def ttl_job():
+                ttl = await os_hints.ping_ttl(ip)
+                if ttl:
+                    await rec("ttl", {"ttl": ttl, "initial": os_hints.initial_ttl(ttl)})
+                if 445 in ports or (not scanned and 139 in ports):
+                    info = await os_hints.smb_info(ip)
+                    if info:
+                        await rec("smb", info, info.get("netbios_name") or info.get("dns_name"))
+            tasks.append(ttl_job())
+        if cfg.get("scan.http_probe"):
+            http_ports = [p for p in http_probe.HTTP_PORTS if p in ports] if scanned else [80, 443]
+            if http_ports:
+                async def http_job():
+                    data = await http_probe.probe(ip, http_ports)
+                    if data:
+                        await rec("http", data)
+                tasks.append(http_job())
+        if cfg.get("scan.vendor_probes"):
+            async def vendor_http_job():
+                for info in await vendor_probes.probe_http_endpoints(ip, ports):
+                    proto = info.pop("protocol")
+                    await rec("vendor", {proto: info}, None)
+            tasks.append(vendor_http_job())
+        now = loop.time()
+        if cfg.get("scan.snmp_public") and not is_snmp_target and now - self._snmp_public_done.get(device_id, -1e9) > 86400:
+            self._snmp_public_done[device_id] = now
+
+            async def snmp_job():
+                res = await snmp.test(snmp.SnmpCreds(host=ip, community="public", version="2c"), timeout=1.5)
+                if res.get("ok"):
+                    await rec("snmp", {"sys_descr": res.get("sys_descr"), "sys_name": res.get("sys_name"),
+                                       "object_id": res.get("object_id"), "public_community": True},
+                              res.get("sys_name"))
+            tasks.append(snmp_job())
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def vendor_sweep(self) -> None:
+        if not await settings_store.get("scan.vendor_probes"):
+            return
+        targets = []
+        for ln in getattr(self, "_local", []):
+            try:
+                bcast = str(ipaddress.ip_network(ln.cidr, strict=False).broadcast_address)
+            except ValueError:
+                continue
+            targets.append((ln.address, bcast))
+        found = await vendor_probes.broadcast_sweep(targets)
+        for ip, infos in found.items():
+            for info in infos:
+                proto = info.pop("protocol", "vendor")
+                mac = info.pop("mac", None)
+                await inventory.record(Sighting(source="vendor", ip=ip, mac=mac, hostname=info.get("name"),
+                                                data={proto: info}))
+        if found:
+            self._job("vendor", "done", 1, f"{len(found)} devices answered vendor discovery")
+
+    async def pihole_poll(self, since_s: int | None = None) -> dict[str, Any]:
+        cfg = await settings_store.get_all()
+        if not cfg.get("pihole.enabled") or not cfg.get("pihole.url"):
+            return {}
+        first = not self.pihole_status.get("last_ok")
+        client = Pihole(cfg["pihole.url"], cfg.get("pihole.password"))
+        try:
+            res = await client.fetch(since_s=since_s or (86400 if first else 1800))
+        except (PiholeError, Exception) as exc:  # noqa: BLE001
+            self.pihole_status = {**self.pihole_status, "error": str(exc), "last_attempt": utcnow()}
+            log.warning("Pi-hole poll failed: %s", exc)
+            return self.pihole_status
+        matched = 0
+        async with sessionmaker()() as s:
+            known = {d.ip: d for d in (await s.execute(select(Device).where(Device.ip.is_not(None)))).scalars()}
+        for ip, domains in res["clients"].items():
+            if ip not in known:
+                continue
+            matched += 1
+            await inventory.record(Sighting(source="pihole", ip=ip, mac=known[ip].mac,
+                                            hostname=res["names"].get(ip), data={"domains": domains}, alive=False))
+        for ip, name in res["names"].items():
+            if ip in known and ip not in res["clients"]:
+                await inventory.record(Sighting(source="pihole", ip=ip, mac=known[ip].mac, hostname=name, alive=False))
+        self.pihole_status = {"last_ok": utcnow(), "error": None, "version": res["version"],
+                              "clients": len(res["clients"]), "matched": matched, "queries": res["queries"]}
+        return self.pihole_status
+
+    async def fingerbank_pass(self, limit: int = 50) -> int:
+        cfg = await settings_store.get_all()
+        key = cfg.get("fingerbank.api_key")
+        if not cfg.get("fingerbank.enabled") or not key:
+            return 0
+        cutoff = utcnow() - timedelta(days=30)
+        async with sessionmaker()() as s:
+            devs = [d for d in (await s.execute(select(Device))).scalars()
+                    if not d.user_type and ((d.device_type or "unknown") == "unknown" or d.confidence < 0.5)]
+            todo = []
+            for d in devs:
+                recent = (await s.execute(select(Observation).where(
+                    Observation.device_id == d.id, Observation.source == "fingerbank",
+                    Observation.updated_at > cutoff))).first()
+                if recent:
+                    continue
+                dhcp = {o.key: o.value for o in (await s.execute(select(Observation).where(
+                    Observation.device_id == d.id, Observation.source == "dhcp"))).scalars()}
+                todo.append((d.id, d.ip, d.mac, fingerbank.build_query(d.mac, dhcp, d.hostname)))
+        n = 0
+        for dev_id, ip, mac, query in todo[:limit]:
+            try:
+                res = await fingerbank.interrogate(key, query)
+            except PermissionError as exc:
+                self.fingerbank_status = {"error": str(exc)}
+                return n
+            except Exception as exc:  # noqa: BLE001
+                self.fingerbank_status = {"error": f"{exc.__class__.__name__}: {exc}"}
+                continue
+            n += 1
+            await inventory.record(Sighting(source="fingerbank", ip=ip, mac=mac,
+                                            data=res or {"name": None, "checked": True}, alive=False))
+            await asyncio.sleep(1.0)
+        self.fingerbank_status = {"last_ok": utcnow(), "lookups": n, "error": None}
+        return n
+
+    async def refingerprint_unknowns(self) -> dict[str, int]:
+        async with sessionmaker()() as s:
+            ids = [d.id for d in (await s.execute(select(Device).where(Device.online.is_(True), Device.ip.is_not(None))))
+                   .scalars() if not d.user_type and ((d.device_type or "unknown") == "unknown" or d.confidence < 0.5)]
+        queued = sum(self.queue_port_scan(i, deep=True) for i in ids)
+        asyncio.create_task(self.enrich_all(only_unknown=True))
+        asyncio.create_task(self.vendor_sweep())
+        return {"devices": len(ids), "deep_scans": queued}
+
     # ----------------------------------------------------------- maintenance
     async def maintenance(self) -> None:
         cfg = await settings_store.get_all()
@@ -526,6 +738,8 @@ class Scanner:
                      "service_types": len(self.mdns.browsers) if self.mdns else 0},
             "mqtt": {"connected": mqtt_bridge.connected, "error": mqtt_bridge.last_error},
             "nmap": nmap_scan.available(),
+            "pihole": self.pihole_status,
+            "fingerbank": self.fingerbank_status,
             "oui": {"prefixes": len(oui.get_db()), "source": oui.get_db().loaded_from},
         }
 

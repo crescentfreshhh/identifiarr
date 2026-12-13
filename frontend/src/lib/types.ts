@@ -142,6 +142,8 @@ export interface ScannerStatus {
   mqtt: { connected: boolean; error: string | null };
   nmap: boolean;
   oui: { prefixes: number; source: string };
+  pihole: { last_ok?: string; error?: string | null; version?: number; clients?: number; matched?: number; queries?: number };
+  fingerbank: { last_ok?: string; error?: string | null; lookups?: number };
 }
 
 export interface Dashboard {
@@ -152,6 +154,7 @@ export interface Dashboard {
     at_risk: number;
     untrusted_online: number;
     identified_pct: number;
+    unknown: number;
     cves: number;
   };
   types: { type: string; count: number }[];

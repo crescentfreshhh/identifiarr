@@ -131,3 +131,49 @@ async def delete_rule(rule_id: int, session: AsyncSession = Depends(get_session)
 @router.get("/alerts/kinds")
 async def alert_kinds():
     return [{"id": k, "label": v} for k, v in alerts.TITLES.items()]
+
+
+class PiholeTest(BaseModel):
+    url: str
+    password: str | None = None
+
+
+@router.post("/integrations/pihole/test")
+async def pihole_test(body: PiholeTest):
+    from ..integrations.pihole import Pihole
+
+    password = body.password
+    if not password or password == "••••••••":
+        password = await settings_store.get("pihole.password")
+    return await Pihole(body.url, password).test()
+
+
+@router.post("/integrations/pihole/poll")
+async def pihole_poll_now():
+    from ..scheduler import scanner
+
+    return await scanner.pihole_poll(since_s=86400)
+
+
+class FingerbankTest(BaseModel):
+    api_key: str | None = None
+
+
+@router.post("/integrations/fingerbank/test")
+async def fingerbank_test(body: FingerbankTest):
+    from ..integrations import fingerbank
+
+    key = body.api_key
+    if not key or key == "••••••••":
+        key = await settings_store.get("fingerbank.api_key")
+    if not key:
+        raise HTTPException(400, "Add your Fingerbank API key first")
+    # A harmless sample query: an iPhone-like DHCP fingerprint, no data about your devices.
+    try:
+        res = await fingerbank.interrogate(key, {"dhcp_fingerprint": "1,121,3,6,15,108,114,119,252",
+                                                 "hostname": "iPhone"})
+    except PermissionError as exc:
+        return {"ok": False, "error": str(exc)}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"{exc.__class__.__name__}: {exc}"}
+    return {"ok": True, "sample": res}

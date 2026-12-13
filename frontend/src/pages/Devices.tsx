@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDownUp, Bell, BellOff, LayoutGrid, List, MonitorSmartphone, Search, ShieldCheck, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useMemo, useState } from "react";
@@ -23,6 +23,15 @@ export default function Devices() {
   const [status, setStatus] = useState<"all" | "online" | "offline" | "untrusted" | "risky">("all");
   const [net, setNet] = useState<number | "all">("all");
   const typeFilter = params.get("type");
+  const similarTo = params.get("similar") ? Number(params.get("similar")) : null;
+  const unknownOnly = params.get("unknown") === "1";
+  const similar = useQuery({
+    queryKey: ["similar", similarTo],
+    queryFn: () => api.get<(Device & { shared: string[] })[]>(`/api/devices/${similarTo}/similar`),
+    enabled: similarTo != null,
+  });
+  const similarIds = useMemo(() => new Set((similar.data || []).map((d) => d.id)), [similar.data]);
+  const source = devices.find((d) => d.id === similarTo);
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "ip", dir: 1 });
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const open = useOpenDevice();
@@ -38,6 +47,8 @@ export default function Devices() {
     const s = q.trim().toLowerCase();
     const out = devices.filter((d) => {
       if (typeFilter && d.device_type !== typeFilter) return false;
+      if (similarTo != null && !similarIds.has(d.id)) return false;
+      if (unknownOnly && !(d.device_type === "unknown" || d.confidence < 0.5)) return false;
       if (net !== "all" && d.network_id !== net) return false;
       if (status === "online" && !d.online) return false;
       if (status === "offline" && d.online) return false;
@@ -59,7 +70,7 @@ export default function Devices() {
       }
     };
     return out.sort((a, b) => (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * sort.dir);
-  }, [devices, q, typeFilter, net, status, sort]);
+  }, [devices, q, typeFilter, net, status, sort, similarTo, similarIds, unknownOnly]);
 
   const bulk = useMutation({
     mutationFn: (body: Record<string, unknown>) => api.post("/api/devices/bulk", { ids: [...selected], ...body }),
@@ -88,6 +99,28 @@ export default function Devices() {
           options={[{ value: "table", label: "Table", icon: <List className="h-3.5 w-3.5" /> }, { value: "grid", label: "Cards", icon: <LayoutGrid className="h-3.5 w-3.5" /> }]}
         />
       </div>
+
+      {(similarTo != null || unknownOnly) && (
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-brand-500/20 bg-brand-500/5 px-4 py-3 text-sm">
+          {similarTo != null ? (
+            <span>
+              Devices that look like <b>{source?.display_name ?? `device ${similarTo}`}</b>
+              {similar.isLoading ? " …" : `: ${similarIds.size} found`}
+              {similar.data?.[0] && <span className="text-slate-500"> (shared: {similar.data[0].shared.join(", ")})</span>}
+            </span>
+          ) : (
+            <span>Showing unknown or uncertain devices. Open one and set its type: look-alikes are then identified automatically.</span>
+          )}
+          {similarTo != null && source && similarIds.size > 0 && (
+            <Button size="sm" variant="primary" onClick={() => bulk.mutate({ ids: [...similarIds], user_type: source.device_type, ...(source.vendor ? { user_vendor: source.vendor } : {}), ...(source.model ? { user_model: source.model } : {}) } as any)}>
+              Label all as {source.vendor ? `${source.vendor} ` : ""}{typeMeta(source.device_type).label}
+            </Button>
+          )}
+          <button className="ml-auto text-xs text-brand-500 hover:underline" onClick={() => { const p = new URLSearchParams(params); p.delete("similar"); p.delete("unknown"); setParams(p); }}>
+            Clear filter
+          </button>
+        </div>
+      )}
 
       {/* Filters */}
       <Card className="space-y-3 p-3">

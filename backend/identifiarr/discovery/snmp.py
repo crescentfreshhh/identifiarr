@@ -350,11 +350,11 @@ def _match_port(label: str, ifs: dict[int, dict[str, Any]], num: int) -> str:
     return label
 
 
-async def test(creds: SnmpCreds) -> dict[str, Any]:
-    cl = SnmpClient(creds, timeout=3, retries=0)
+async def test(creds: SnmpCreds, timeout: float = 3) -> dict[str, Any]:
+    cl = SnmpClient(creds, timeout=timeout, retries=0)
     try:
-        v = list((await cl.get(OID["sysDescr"], OID["sysName"])).values())
-        return {"ok": True, "sys_descr": _str(v[0]), "sys_name": _str(v[1])}
+        v = list((await cl.get(OID["sysDescr"], OID["sysName"], OID["sysObjectID"])).values())
+        return {"ok": True, "sys_descr": _str(v[0]), "sys_name": _str(v[1]), "object_id": v[2].prettyPrint()}
     except Exception as exc:
         return {"ok": False, "error": str(exc) or exc.__class__.__name__}
     finally:

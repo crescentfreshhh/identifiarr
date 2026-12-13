@@ -5,11 +5,12 @@ import {
   Clock, Code2, CircleHelp, Wrench, ExternalLink, CircleCheck,
 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { useDevice, useNetworks } from "../hooks/queries";
 import { api } from "../lib/api";
 import { SELECTABLE_TYPES, TypeIcon, typeMeta } from "../lib/deviceTypes";
-import type { DeviceDetail, Evidence, Guide, Remediation } from "../lib/types";
+import type { Device, DeviceDetail, Evidence, Guide, Remediation } from "../lib/types";
 import { cn, copyText, fmtDate, parseTs, timeAgo } from "../lib/utils";
 import { useLiveState } from "./Layout";
 import { Badge, Bar, Button, ConfidenceRing, Sheet, Skeleton, Switch, Tip } from "./ui";
@@ -17,7 +18,8 @@ import { Badge, Bar, Button, ConfidenceRing, Sheet, Skeleton, Switch, Tip } from
 const SOURCE_LABEL: Record<string, string> = {
   oui: "MAC vendor", dhcp: "DHCP", mdns: "mDNS / Bonjour", ssdp: "UPnP", nmap: "OS scan", ports: "Open ports",
   snmp: "SNMP", lldp: "LLDP", netbios: "NetBIOS", dns: "DNS", mac: "MAC address", net: "Routing", inferred: "Inference",
-  user: "Hostname", self: "This server",
+  user: "Hostname", self: "This server", http: "Web interface", vendor: "Vendor discovery", ttl: "Packet TTL",
+  smb: "SMB / NTLM", pihole: "DNS lookups (Pi-hole)", fingerbank: "Fingerbank", learned: "Your labels", llmnr: "LLMNR",
 };
 const FIELD_LABEL: Record<string, string> = { device_type: "Device type", vendor: "Manufacturer", os: "Operating system", model: "Model" };
 
@@ -32,15 +34,38 @@ export function DeviceSheet({ id, onClose }: { id: number | null; onClose: () =>
 function DeviceBody({ id, onClose }: { id: number; onClose: () => void }) {
   const { data: d, isLoading, error } = useDevice(id);
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const live = useLiveState();
   const scanning = live.jobs[`portscan:${id}`]?.status === "running";
 
   const patch = useMutation({
-    mutationFn: (body: Record<string, unknown>) => api.patch(`/api/devices/${id}`, body),
-    onSuccess: () => {
+    mutationFn: (body: Record<string, unknown>) =>
+      api.patch<Device & { similar?: { id: number; display_name: string; shared: string[] }[] }>(`/api/devices/${id}`, body),
+    onSuccess: (res, body) => {
       qc.invalidateQueries({ queryKey: ["device", id] });
       qc.invalidateQueries({ queryKey: ["devices"] });
       qc.invalidateQueries({ queryKey: ["topology"] });
+      const labelled = ["user_type", "user_vendor", "user_model"].some((k) => k in body && body[k]);
+      const similar = res.similar || [];
+      if (labelled && similar.length) {
+        toast(`${similar.length} similar device${similar.length > 1 ? "s" : ""} found`, {
+          description: `They share ${similar[0].shared.join(", ")} with this one. Identifiarr will now identify them the same way; you can also apply your label to them.`,
+          duration: 12000,
+          action: {
+            label: "Apply label",
+            onClick: () =>
+              api.post("/api/devices/bulk", {
+                ids: similar.map((s) => s.id),
+                user_type: res.device_type,
+                ...(res.vendor ? { user_vendor: res.vendor } : {}),
+                ...(res.model ? { user_model: res.model } : {}),
+              }).then(() => {
+                toast.success(`Labelled ${similar.length} device${similar.length > 1 ? "s" : ""}`);
+                qc.invalidateQueries({ queryKey: ["devices"] });
+              }),
+          },
+        });
+      }
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -110,6 +135,11 @@ function DeviceBody({ id, onClose }: { id: number; onClose: () => void }) {
           <Button size="sm" variant="outline" loading={rescan.isPending} disabled={scanning || !d.ip} icon={<Radar className={cn("h-4 w-4", scanning && "animate-scan")} />} onClick={() => rescan.mutate()}>
             {scanning ? "Scanning…" : "Deep scan"}
           </Button>
+          <Tip content="Show other devices that look like this one">
+            <Button size="sm" variant="ghost" icon={<Copy className="h-4 w-4" />} onClick={() => { onClose(); navigate(`/devices?similar=${d.id}`); }}>
+              Find similar
+            </Button>
+          </Tip>
           <div className="ml-auto" />
           <Tip content="Forget this device (it will reappear if seen again)">
             <Button size="sm" variant="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => confirm("Forget this device?") && del.mutate()}>

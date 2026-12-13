@@ -244,6 +244,18 @@ class AlertRule(Base):
     cooldown_s: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class LearnedRule(Base):
+    """A signature captured when the user labels a device; used to identify look-alikes."""
+
+    __tablename__ = "learned_rules"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[int] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), unique=True)
+    label: Mapped[str] = mapped_column(String(128))
+    features: Mapped[dict] = mapped_column(JSON, default=dict)
+    values: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class CveCache(Base):
     __tablename__ = "cve_cache"
     cpe: Mapped[str] = mapped_column(String(255), primary_key=True)

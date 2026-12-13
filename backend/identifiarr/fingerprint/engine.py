@@ -136,7 +136,8 @@ def evidence_from_observations(
     # --- Hostnames from every source -------------------------------------
     hostnames: dict[str, str] = {}
     for source, key in (("dhcp", "hostname"), ("mdns", "hostname"), ("netbios", "name"), ("dns", "ptr"),
-                        ("snmp", "sys_name"), ("lldp", "sys_name"), ("user", "hostname")):
+                        ("snmp", "sys_name"), ("lldp", "sys_name"), ("user", "hostname"), ("llmnr", "name"),
+                        ("smb", "netbios_name"), ("pihole", "hostname")):
         v = obs.get(source, {}).get(key)
         if v:
             hostnames[source] = str(v)
@@ -291,6 +292,94 @@ def evidence_from_observations(
         out.append(Evidence("os", "Windows", 0.25, "netbios", "Responds to NetBIOS name queries"))
         if nb.get("server_service"):
             out.append(Evidence("device_type", "desktop", 0.15, "netbios", "Runs SMB file sharing"))
+
+    # --- HTTP / TLS --------------------------------------------------------
+    http = obs.get("http", {})
+    for key, label in (("title", "Web page title"), ("server", "Web server header"), ("realm", "Login realm"),
+                       ("generator", "Web page generator"), ("powered_by", "X-Powered-By header"),
+                       ("cert_subject", "TLS certificate"), ("cert_issuer", "TLS certificate issuer")):
+        text = http.get(key)
+        if text:
+            _apply(sig.HTTP_RULES, str(text), "http", label, out)
+            _apply(sig.PRODUCT_RULES, str(text), "http", label, out)
+    for name in http.get("cert_san") or []:
+        _apply(sig.HOSTNAME_RULES, name.split(".")[0], "http", "Certificate name", out)
+
+    # --- Vendor discovery protocols -----------------------------------------
+    for proto, info in (obs.get("vendor") or {}).items():
+        if not isinstance(info, dict):
+            continue
+        why = f"Answered the {proto} discovery protocol"
+        if info.get("vendor"):
+            out.append(Evidence("vendor", info["vendor"], 0.9, "vendor", why))
+        if info.get("model"):
+            out.append(Evidence("model", info["model"], 0.9, "vendor", f"{why} with model '{info['model']}'"))
+        if info.get("device_type"):
+            out.append(Evidence("device_type", info["device_type"], 0.85, "vendor", why))
+        if info.get("os"):
+            out.append(Evidence("os", info["os"], 0.7, "vendor", why))
+
+    # --- TTL / SMB OS hints --------------------------------------------------
+    ttl = obs.get("ttl", {}).get("initial")
+    if ttl == 128:
+        out.append(Evidence("os", "Windows", 0.3, "ttl", "Packets start with TTL 128, typical of Windows"))
+    elif ttl == 255:
+        out.append(Evidence("device_type", "router", 0.15, "ttl", "Packets start with TTL 255, typical of network gear"))
+    smb = obs.get("smb", {})
+    if smb.get("windows"):
+        out.append(Evidence("os", smb["windows"], 0.9, "smb", f"SMB/NTLM handshake reports {smb['windows']} "
+                                                              f"(build {smb.get('os_build')})"))
+        if "Server" in smb["windows"] and smb.get("dns_domain"):
+            out.append(Evidence("device_type", "server", 0.3, "smb", "Windows Server joined to a domain"))
+    elif smb.get("dialect"):
+        out.append(Evidence("os", "Linux", 0.3, "smb", "Runs Samba (SMB without a Windows build number)"))
+
+    # --- SNMP enterprise -----------------------------------------------------
+    oid = str(obs.get("snmp", {}).get("object_id") or "")
+    m = re.match(r"^(?:1\.3\.6\.1\.4\.1|SNMPv2-SMI::enterprises)\.(\d+)", oid)
+    if m and int(m.group(1)) in sig.SNMP_ENTERPRISES:
+        ven, dtype = sig.SNMP_ENTERPRISES[int(m.group(1))]
+        if ven != "Net-SNMP":
+            out.append(Evidence("vendor", ven, 0.8, "snmp", f"SNMP object ID belongs to {ven}"))
+        if dtype:
+            out.append(Evidence("device_type", dtype, 0.6, "snmp", f"SNMP object ID belongs to {ven}"))
+
+    # --- DNS domains (Pi-hole) -----------------------------------------------
+    domains: dict[str, int] = obs.get("pihole", {}).get("domains") or {}
+    if domains:
+        seen_rules: set[str] = set()
+        for domain, count in sorted(domains.items(), key=lambda kv: -kv[1]):
+            for pattern, items in sig.DOMAIN_RULES:
+                if pattern in seen_rules or not _rx(pattern).search(domain):
+                    continue
+                seen_rules.add(pattern)
+                boost = 1.0 if count >= 5 else 0.85
+                for field, value, weight in items:
+                    out.append(Evidence(field, value, round(weight * boost, 3), "pihole",
+                                        f"Looks up {domain} ({count}× recently): {_label(field, value)}"))
+
+    # --- Fingerbank ------------------------------------------------------------
+    fb = obs.get("fingerbank") or {}
+    if fb.get("name"):
+        score = min(max(float(fb.get("score") or 50) / 100, 0.3), 1.0)
+        path = " / ".join(fb.get("path") or [fb["name"]])
+        out.append(Evidence("model", fb["name"], round(0.7 * score, 3), "fingerbank", f"Fingerbank match: {path}"))
+        for pattern, items in sig.FINGERBANK_PATH:
+            if _rx(pattern).search(path):
+                for field, value, weight in items:
+                    out.append(Evidence(field, value, round(weight * score, 3), "fingerbank", f"Fingerbank: {path}"))
+        _apply(sig.HOSTNAME_RULES, fb["name"], "fingerbank", "Fingerbank device", out)
+        if fb.get("manufacturer"):
+            out.append(Evidence("vendor", _tidy_vendor(fb["manufacturer"]), round(0.6 * score, 3), "fingerbank",
+                                "Fingerbank manufacturer"))
+
+    # --- Learned from your own labels ----------------------------------------
+    for match in obs.get("learned", {}).get("matches") or []:
+        why = f"Looks like '{match['label']}', which you identified ({', '.join(match['features'])} match)"
+        w = round(min(0.95, 0.55 + 0.12 * len(match["features"])), 3)
+        for field, value in (match.get("values") or {}).items():
+            if value:
+                out.append(Evidence(field, value, w, "learned", why))
 
     # --- Gateway -----------------------------------------------------------
     if obs.get("net", {}).get("is_gateway"):

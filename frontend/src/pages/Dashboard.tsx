@@ -1,10 +1,13 @@
 import { Activity, AlertTriangle, ArrowRight, Fingerprint, MonitorSmartphone, Radar, ShieldAlert, Sparkles, Wifi } from "lucide-react";
+import { useMutation } from "@tanstack/react-query";
 import { motion } from "motion/react";
+import { toast } from "sonner";
+import { api } from "../lib/api";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useOpenDevice } from "../components/Layout";
-import { Badge, Bar, Card, CardHeader, Empty, Skeleton, StatusDot } from "../components/ui";
+import { Badge, Bar, Button, Card, CardHeader, Empty, Skeleton, StatusDot } from "../components/ui";
 import { useDashboard, useEvents } from "../hooks/queries";
 import { TypeIcon, typeMeta } from "../lib/deviceTypes";
 import type { Device } from "../lib/types";
@@ -32,13 +35,16 @@ export default function DashboardPage() {
             {t.devices} devices across {data.networks.length} network{data.networks.length === 1 ? "" : "s"}
           </p>
         </div>
-        <ScannerHealth s={data.scanner} />
+        <div className="flex flex-wrap items-center gap-2">
+          <ScannerHealth s={data.scanner} />
+          {t.unknown > 0 && <RefingerprintButton count={t.unknown} />}
+        </div>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Stat icon={<MonitorSmartphone />} label="Devices online" value={t.online} sub={`of ${t.devices} known`} tone="brand" progress={t.devices ? t.online / t.devices : 0} />
         <Stat icon={<Sparkles />} label="New in 24h" value={t.new_24h} sub={t.untrusted_online ? `${t.untrusted_online} online & untrusted` : "everything trusted"} tone="cyan" />
-        <Stat icon={<Fingerprint />} label="Identified" value={`${t.identified_pct}%`} sub="type known with confidence" tone="green" progress={t.identified_pct / 100} />
+        <Link to="/devices?unknown=1" className="block"><Stat icon={<Fingerprint />} label="Identified" value={`${t.identified_pct}%`} sub={t.unknown ? `${t.unknown} unknown or uncertain: view` : "everything identified"} tone="green" progress={t.identified_pct / 100} /></Link>
         <Stat icon={<ShieldAlert />} label="At risk" value={t.at_risk} sub={t.cves ? `${t.cves} known CVEs` : "no known CVEs"} tone={t.at_risk ? "red" : "green"} />
       </div>
 
@@ -209,6 +215,7 @@ function ScannerHealth({ s }: { s: import("../lib/types").ScannerStatus }) {
     { ok: s.nmap, label: "nmap" },
     { ok: s.passive.running, label: "Passive" },
     { ok: s.mdns.running, label: "mDNS" },
+    ...(s.pihole && (s.pihole.last_ok || s.pihole.error) ? [{ ok: !s.pihole.error, label: "Pi-hole" }] : []),
   ];
   return (
     <div className="flex items-center gap-2">
@@ -245,4 +252,18 @@ export function EventIcon({ kind }: { kind: string }) {
     new_port: "bg-amber-500", new_cve: "bg-rose-500",
   };
   return <span className={cn("h-2 w-2 shrink-0 rounded-full", map[kind] || "bg-slate-400")} />;
+}
+
+function RefingerprintButton({ count }: { count: number }) {
+  const run = useMutation({
+    mutationFn: () => api.post<{ devices: number; deep_scans: number }>("/api/scan/refingerprint"),
+    onSuccess: (r) => toast.success(`Re-fingerprinting ${r.devices} devices`, {
+      description: "Web, vendor-protocol, mDNS, SMB, SNMP probes plus deep scans. Results arrive over the next few minutes.",
+    }),
+  });
+  return (
+    <Button size="sm" variant="outline" loading={run.isPending} icon={<Fingerprint className="h-4 w-4" />} onClick={() => run.mutate()}>
+      Re-fingerprint {count} unknown
+    </Button>
+  );
 }

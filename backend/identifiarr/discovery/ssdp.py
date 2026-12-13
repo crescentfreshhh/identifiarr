@@ -97,7 +97,7 @@ async def discover(bind_ips: list[str | None], wait: float = 5.0) -> dict[str, d
         if isinstance(part, dict):
             for ip, h in part.items():
                 results.setdefault(ip, {}).update({k: v for k, v in h.items() if k not in results.get(ip, {})})
-    async with httpx.AsyncClient(timeout=4, follow_redirects=True) as client:
+    async with httpx.AsyncClient(timeout=4, follow_redirects=True, trust_env=False) as client:
         async def enrich(ip: str, h: dict[str, str]) -> None:
             loc = h.get("location")
             if loc and urlparse(loc).hostname == ip:

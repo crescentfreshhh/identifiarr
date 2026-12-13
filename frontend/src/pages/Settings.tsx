@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BellRing, Copy, House, KeyRound, Radar, Save, Send, ShieldAlert, Trash2, UserRound, Webhook } from "lucide-react";
+import { BellRing, CircleCheck, CircleX, Fingerprint, Plug, Copy, House, KeyRound, Radar, Save, Send, ShieldAlert, Trash2, UserRound, Webhook } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Badge, Button, Card, CardHeader, Field, Select, Switch } from "../components/ui";
@@ -11,6 +11,7 @@ import { cn, copyText, timeAgo } from "../lib/utils";
 const TABS = [
   { id: "scanning", label: "Scanning", icon: Radar },
   { id: "notifications", label: "Notifications", icon: BellRing },
+  { id: "integrations", label: "Pi-hole & Fingerbank", icon: Fingerprint },
   { id: "homeassistant", label: "Home Assistant / MQTT", icon: House },
   { id: "security", label: "Vulnerabilities", icon: ShieldAlert },
   { id: "account", label: "Account & API", icon: UserRound },
@@ -49,7 +50,7 @@ export default function SettingsPage() {
           ))}
         </nav>
         <div className="min-w-0 space-y-6">
-          {!data ? null : tab === "scanning" ? <Scanning {...p} /> : tab === "notifications" ? <Notifications {...p} dirty={!!dirty} onSave={() => save.mutateAsync()} /> : tab === "homeassistant" ? <Mqtt {...p} /> : tab === "security" ? <Security {...p} /> : <Account />}
+          {!data ? null : tab === "scanning" ? <Scanning {...p} /> : tab === "notifications" ? <Notifications {...p} dirty={!!dirty} onSave={() => save.mutateAsync()} /> : tab === "integrations" ? <Integrations {...p} dirty={!!dirty} onSave={() => save.mutateAsync()} /> : tab === "homeassistant" ? <Mqtt {...p} /> : tab === "security" ? <Security {...p} /> : <Account />}
         </div>
       </div>
     </div>
@@ -105,6 +106,12 @@ function Scanning({ s, set }: P) {
           <Row title="mDNS / Bonjour browsing" desc="AirPlay, Chromecast, HomeKit, printers, ESPHome…"><Switch checked={s["scan.mdns_enabled"]} onChange={(v) => set("scan.mdns_enabled", v)} /></Row>
           <Row title="UPnP / SSDP discovery" desc="Reads manufacturer and model from UPnP device descriptions."><Switch checked={s["scan.ssdp_enabled"]} onChange={(v) => set("scan.ssdp_enabled", v)} /></Row>
           <Row title="NetBIOS name queries" desc="Windows and Samba host names."><Switch checked={s["scan.netbios_enabled"]} onChange={(v) => set("scan.netbios_enabled", v)} /></Row>
+          <Row title="Web interface probing" desc="Reads page titles, server headers, login realms, icons and HTTPS certificates: cameras, NAS, printers and routers usually name themselves here."><Switch checked={s["scan.http_probe"]} onChange={(v) => set("scan.http_probe", v)} /></Row>
+          <Row title="Vendor discovery protocols" desc="Asks smart devices for their exact model: TP-Link Kasa, Tuya, Xiaomi, LIFX, Yeelight, Ubiquiti, Hikvision, WS-Discovery (ONVIF cameras, printers, Windows), Roku, Chromecast, Shelly, WLED, Hue, Sonos, Samsung TVs."><Switch checked={s["scan.vendor_probes"]} onChange={(v) => set("scan.vendor_probes", v)} /></Row>
+          <Row title="Direct mDNS / LLMNR queries" desc="Asks each device for its name and services directly, so it also works across VLANs and routed subnets."><Switch checked={s["scan.unicast_mdns"]} onChange={(v) => set("scan.unicast_mdns", v)} /></Row>
+          <Row title="OS hints (TTL & SMB)" desc="Packet TTL and an anonymous SMB handshake reveal Windows versions and computer names."><Switch checked={s["scan.os_hints"]} onChange={(v) => set("scan.os_hints", v)} /></Row>
+          <Row title='Try SNMP "public" on every device' desc="Printers, NAS and UPS cards often answer with their exact model (once a day, read-only)."><Switch checked={s["scan.snmp_public"]} onChange={(v) => set("scan.snmp_public", v)} /></Row>
+          <Row title="Re-fingerprint interval" desc="How often the probes above are repeated for every device (new devices are probed immediately)."><Minutes value={s["scan.enrich_interval"]} onChange={(v) => set("scan.enrich_interval", v)} min={10} /></Row>
         </div>
       </Card>
       <Card>
@@ -250,6 +257,79 @@ function Account() {
             <input className="input" placeholder="Token name (e.g. Home Assistant)" value={name} onChange={(e) => setName(e.target.value)} />
             <Button type="submit" disabled={!name} loading={create.isPending}>Create token</Button>
           </form>
+        </div>
+      </Card>
+    </>
+  );
+}
+
+type TestResult = { ok: boolean; error?: string; version?: number; clients?: number; queries?: number; sample?: { name?: string } | null };
+
+function ResultLine({ r }: { r: TestResult | undefined }) {
+  if (!r) return null;
+  return (
+    <div className={cn("flex items-start gap-2 rounded-xl p-3 text-sm sm:col-span-2", r.ok ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "bg-rose-500/10 text-rose-700 dark:text-rose-300")}>
+      {r.ok ? <CircleCheck className="mt-0.5 h-4 w-4 shrink-0" /> : <CircleX className="mt-0.5 h-4 w-4 shrink-0" />}
+      <span>
+        {r.ok
+          ? r.version != null
+            ? `Connected to Pi-hole v${r.version}: ${r.queries} queries from ${r.clients} clients in the last hour.`
+            : `API key works${r.sample?.name ? ` (sample lookup: ${r.sample.name})` : ""}.`
+          : r.error}
+      </span>
+    </div>
+  );
+}
+
+function Integrations({ s, set, dirty, onSave }: P & { dirty: boolean; onSave: () => Promise<unknown> }) {
+  const status = useQuery({ queryKey: ["status"], queryFn: () => api.get<{ pihole: any; fingerbank: any }>("/api/status"), refetchInterval: 10000 });
+  const ph = useMutation({ mutationFn: () => api.post<TestResult>("/api/integrations/pihole/test", { url: s["pihole.url"], password: s["pihole.password"] }) });
+  const phPoll = useMutation({
+    mutationFn: async () => { if (dirty) await onSave(); return api.post<any>("/api/integrations/pihole/poll"); },
+    onSuccess: (r) => r?.error ? toast.error(r.error) : toast.success(`Matched ${r?.matched ?? 0} devices to their DNS lookups`),
+  });
+  const fb = useMutation({ mutationFn: () => api.post<TestResult>("/api/integrations/fingerbank/test", { api_key: s["fingerbank.api_key"] }) });
+  const pst = status.data?.pihole || {};
+  const fst = status.data?.fingerbank || {};
+  return (
+    <>
+      <Card>
+        <CardHeader
+          title="Pi-hole"
+          subtitle="The internet domains each device looks up are a strong fingerprint: a plug talking to tuyaus.com is a Tuya device, one talking to roku.com is a Roku."
+          icon={<Fingerprint className="h-4 w-4" />}
+          action={<div className="flex items-center gap-3">{s["pihole.enabled"] && (pst.last_ok || pst.error) && <Badge tone={pst.error ? "red" : "green"} dot>{pst.error ? "Error" : `${pst.matched ?? 0} devices matched · ${timeAgo(pst.last_ok)}`}</Badge>}<Switch checked={s["pihole.enabled"]} onChange={(v) => set("pihole.enabled", v)} /></div>}
+        />
+        <div className="grid gap-4 p-5 sm:grid-cols-2">
+          <Field label="Pi-hole address" hint="e.g. http://192.168.1.53 (v6 and v5 both work)"><input className="input mono" value={s["pihole.url"] || ""} onChange={(e) => set("pihole.url", e.target.value)} placeholder="http://pi.hole" /></Field>
+          <Field label="Password / app password" hint="v6: web password or an app password (Settings → Web interface / API). v5: the API token."><input className="input mono" type="password" value={s["pihole.password"] || ""} onChange={(e) => set("pihole.password", e.target.value)} /></Field>
+          <ResultLine r={ph.data} />
+          {pst.error && !ph.data && <ResultLine r={{ ok: false, error: pst.error }} />}
+          <div className="flex gap-2 sm:col-span-2">
+            <Button size="sm" variant="outline" icon={<Plug className="h-4 w-4" />} disabled={!s["pihole.url"]} loading={ph.isPending} onClick={() => ph.mutate()}>Test connection</Button>
+            <Button size="sm" variant="outline" disabled={!s["pihole.enabled"] || !s["pihole.url"]} loading={phPoll.isPending} onClick={() => phPoll.mutate()}>Save & import last 24h now</Button>
+          </div>
+          <p className="text-xs text-slate-500 sm:col-span-2">
+            Tip: devices must use Pi-hole as their DNS server and Pi-hole must see real client IPs (not your router's), so set your router's DHCP to hand out Pi-hole as DNS.
+          </p>
+        </div>
+      </Card>
+      <Card>
+        <CardHeader
+          title="Fingerbank (optional, online)"
+          subtitle="A large public database of device fingerprints. Used only for devices that are still unknown or uncertain, at most once a month per device."
+          icon={<Fingerprint className="h-4 w-4" />}
+          action={<div className="flex items-center gap-3">{s["fingerbank.enabled"] && (fst.last_ok || fst.error) && <Badge tone={fst.error ? "red" : "green"} dot>{fst.error ? "Error" : `${fst.lookups ?? 0} lookups · ${timeAgo(fst.last_ok)}`}</Badge>}<Switch checked={s["fingerbank.enabled"]} onChange={(v) => set("fingerbank.enabled", v)} /></div>}
+        />
+        <div className="grid gap-4 p-5 sm:grid-cols-2">
+          <Field label="API key" hint="Free at fingerbank.org → sign up → API key"><input className="input mono" type="password" value={s["fingerbank.api_key"] || ""} onChange={(e) => set("fingerbank.api_key", e.target.value)} /></Field>
+          <div className="rounded-xl bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
+            <b>What is sent to Fingerbank:</b> the first half of the MAC address (the manufacturer prefix only, the rest is zeroed), the DHCP fingerprint, the DHCP vendor class and the device's hostname. No IP addresses, full MACs or traffic.
+          </div>
+          <ResultLine r={fb.data} />
+          <div className="sm:col-span-2">
+            <Button size="sm" variant="outline" icon={<Plug className="h-4 w-4" />} disabled={!s["fingerbank.api_key"]} loading={fb.isPending} onClick={() => fb.mutate()}>Test API key</Button>
+          </div>
         </div>
       </Card>
     </>

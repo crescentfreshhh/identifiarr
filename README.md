@@ -13,15 +13,25 @@ Network discovery, device fingerprinting and topology mapping, built for Unraid.
   - Continuous **passive listening** for DHCP, ARP, mDNS, SSDP, LLDP/CDP and NetBIOS
   - Active **mDNS/Bonjour** and **UPnP** discovery
   - Reverse DNS and NetBIOS name queries
-- **Identifies what each device is.** A weighted-evidence engine combines more than ten signal types into a vendor, device type (40+ types), OS and model, with a confidence score and a plain-English explanation of *how* it decided. The signals are:
+- **Identifies what each device is.** A weighted-evidence engine combines more than twenty signal types into a vendor, device type (40+ types), OS and model, with a confidence score and a plain-English explanation of *how* it decided. The signals are:
   - MAC vendor (IEEE OUI, including MA-M/MA-S, randomized-MAC detection)
   - DHCP option 55 and 60 fingerprints and hostnames
-  - mDNS service types and TXT records (Apple model identifiers, HomeKit categories, Chromecast models, printer models)
+  - mDNS service types and TXT records (Apple model identifiers, HomeKit categories, Chromecast models, printer models). It also queries devices directly over unicast mDNS and LLMNR, so this works across VLANs.
   - UPnP device descriptions
+  - **Web interfaces:** page titles, server headers, login realms, favicons and HTTPS certificates
+  - **Vendor discovery protocols:**
+    - TP-Link Kasa, Tuya, Xiaomi, LIFX, Yeelight
+    - Ubiquiti, Hikvision SADP
+    - WS-Discovery (ONVIF cameras, printers, Windows)
+    - Roku, Chromecast, Shelly, WLED, Hue, Sonos and Samsung TV info pages
+  - **OS hints:** packet TTL, plus an anonymous SMB/NTLM handshake that gives the exact Windows build and computer name
+  - SNMP sysDescr and vendor enterprise numbers, including trying the read-only `public` community on each device
   - nmap OS detection and service/version banners
-  - SNMP sysDescr
   - LLDP capabilities
   - Open ports and hostname patterns
+  - **Pi-hole DNS lookups** (optional): the domains a device contacts, e.g. `tuyaus.com` means a Tuya plug and `playstation.net` a PlayStation
+  - **Fingerbank** (optional, opt-in, needs a free API key). Only the MAC vendor prefix, DHCP fingerprint and hostname of still-unknown devices are sent.
+  - **Your own labels:** correct one device and look-alikes (same vendor prefix, DHCP fingerprint, ports, hostname pattern, web page…) are identified the same way. You can apply the label to all of them in one click.
 - **Maps the topology simply.** Add your managed switches over SNMP (v1/v2c/v3, read-only) and Identifiarr reads their MAC forwarding tables, ARP tables and LLDP/CDP neighbours to work out **which switch port every device is plugged into** and how switches connect to each other. It also infers unmanaged switches, access points with their wireless clients, and VMs behind hypervisors. Devices it can't place still appear under their VLAN, so nothing goes missing.
 - **Watches for change.** It records new devices, online/offline transitions, IP changes, newly opened ports and new vulnerabilities on a timeline, with 7-day presence bars per device.
 - **Checks security exposure.** It flags risky open ports (Telnet, exposed Docker API, Redis, ADB…) and looks up service versions against the **NIST NVD** for known CVEs, including actively exploited ones.

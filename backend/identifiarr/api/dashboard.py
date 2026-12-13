@@ -47,6 +47,8 @@ async def dashboard(session: AsyncSession = Depends(get_session)):
             "at_risk": sum(d.risk_score >= 30 for d in devs),
             "untrusted_online": sum(d.online and not d.trusted for d in devs),
             "identified_pct": round(100 * identified / len(devs)) if devs else 0,
+            "unknown": sum(1 for d in devs if not d.user_type and ((d.device_type or "unknown") == "unknown"
+                                                                    or d.confidence < 0.5)),
             "cves": cve_count,
         },
         "types": [{"type": t, "count": c} for t, c in types.most_common()],
@@ -110,3 +112,9 @@ async def ssdp_now():
 @router.get("/status")
 async def status():
     return scanner.status()
+
+
+@router.post("/scan/refingerprint")
+async def refingerprint():
+    """Re-run every identification method on unknown / low-confidence devices."""
+    return await scanner.refingerprint_unknowns()

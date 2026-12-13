@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from datetime import timedelta
 from typing import Any
 
@@ -13,7 +15,7 @@ from ..bus import bus
 from ..db.models import Address, Device, Event, Link, Observation, PresenceSample, Service, utcnow
 from ..db.session import get_session
 from ..fingerprint.types import DEVICE_TYPES, INFRASTRUCTURE_TYPES
-from ..inventory import _lock, device_dict
+from ..inventory import _lock, device_dict, learn_from, reidentify_all, similar_devices
 from ..scheduler import scanner
 from ..security import remediation
 
@@ -126,12 +128,32 @@ async def update_device(device_id: int, body: DevicePatch, session: AsyncSession
                 setattr(d, k, v.strip() or None)
             else:
                 setattr(d, k, v)
+        labelled = bool({"user_type", "user_vendor", "user_model"} & data.keys())
+        if labelled:
+            await learn_from(session, d)
         await session.commit()
         payload = device_dict(d)
+        similar = await similar_devices(session, d) if labelled and (d.user_type or d.user_vendor or d.user_model) else []
     bus.publish("device_update", payload)
-    if "ha_tracking" in data:
-        bus.publish("device_update", payload)
+    if labelled:
+        asyncio.create_task(_relearn())
+    payload["similar"] = [{"id": x["id"], "display_name": x["display_name"], "shared": x["shared"]}
+                          for x in similar][:50]
     return payload
+
+
+async def _relearn() -> None:
+    """Re-run identification so look-alikes pick up the new learned rule."""
+    await reidentify_all()
+    bus.publish("devices_changed", {"reason": "learned"})
+
+
+@router.get("/{device_id}/similar")
+async def get_similar(device_id: int, session: AsyncSession = Depends(get_session)):
+    d = await session.get(Device, device_id)
+    if not d:
+        raise HTTPException(404, "Device not found")
+    return await similar_devices(session, d)
 
 
 class BulkBody(BaseModel):
@@ -141,6 +163,8 @@ class BulkBody(BaseModel):
     add_tags: list[str] | None = None
     remove_tags: list[str] | None = None
     user_type: str | None = None
+    user_vendor: str | None = None
+    user_model: str | None = None
     delete: bool = False
 
 
@@ -158,6 +182,11 @@ async def bulk(body: BulkBody, session: AsyncSession = Depends(get_session)):
                 d.notify = body.notify
             if body.user_type is not None:
                 d.user_type = body.user_type or None
+                d.is_infrastructure = (d.user_type or d.device_type) in INFRASTRUCTURE_TYPES
+            if body.user_vendor is not None:
+                d.user_vendor = body.user_vendor or None
+            if body.user_model is not None:
+                d.user_model = body.user_model or None
             tags = set(d.tags or [])
             tags |= set(body.add_tags or [])
             tags -= set(body.remove_tags or [])

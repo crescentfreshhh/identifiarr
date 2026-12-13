@@ -12,9 +12,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .bus import bus
-from .db.models import Address, Device, Event, Network, Observation, PresenceSample, Service, utcnow
+from .db.models import (
+    Address, Device, Event, LearnedRule, Network, Observation, PresenceSample, Service, utcnow,
+)
 from .db.session import sessionmaker
-from .fingerprint import engine, oui
+from .fingerprint import engine, learned, oui
 from .fingerprint.types import INFRASTRUCTURE_TYPES
 
 log = logging.getLogger(__name__)
@@ -212,6 +214,12 @@ async def reidentify(session: AsyncSession, dev: Device) -> None:
          "cpe": s.cpe or []}
         for s in (await session.execute(select(Service).where(Service.device_id == dev.id))).scalars()
     ]
+    rules = await learned_rules(session)
+    if rules:
+        feats = device_features(dev, obs, [s["port"] for s in services])
+        matches = learned.match(feats, rules, exclude_device=dev.id)
+        if matches:
+            obs["learned"] = {"matches": matches}
     ident = engine.identify(dev.mac, obs, services)
     dev.device_type = ident.device_type
     dev.vendor = ident.vendor
@@ -222,7 +230,68 @@ async def reidentify(session: AsyncSession, dev: Device) -> None:
     dev.is_infrastructure = (dev.user_type or dev.device_type) in INFRASTRUCTURE_TYPES
 
 
-_HOST_PRIORITY = ["user", "dhcp", "mdns", "netbios", "dns", "snmp", "lldp", "ssdp", "nmap"]
+_learned_cache: list[dict[str, Any]] | None = None
+
+
+async def learned_rules(session: AsyncSession) -> list[dict[str, Any]]:
+    global _learned_cache
+    if _learned_cache is None:
+        _learned_cache = [
+            {"device_id": r.device_id, "label": r.label, "features": r.features, "values": r.values}
+            for r in (await session.execute(select(LearnedRule))).scalars()
+        ]
+    return _learned_cache
+
+
+def invalidate_learned() -> None:
+    global _learned_cache
+    _learned_cache = None
+
+
+def device_features(dev: Device, obs: dict[str, dict[str, Any]], ports: list[int]) -> dict[str, str]:
+    return learned.extract(dev.mac, dev.hostname, {**obs, "_random_mac": dev.random_mac}, ports)  # type: ignore[dict-item]
+
+
+async def features_for(session: AsyncSession, dev: Device) -> dict[str, str]:
+    obs = await observations_for(session, dev)
+    ports = list((await session.execute(select(Service.port).where(Service.device_id == dev.id))).scalars())
+    return device_features(dev, obs, ports)
+
+
+async def learn_from(session: AsyncSession, dev: Device) -> None:
+    """Store (or remove) the learned signature for a device the user labelled."""
+    existing = (await session.execute(select(LearnedRule).where(LearnedRule.device_id == dev.id))).scalar_one_or_none()
+    values = {k: v for k, v in (("device_type", dev.user_type), ("vendor", dev.user_vendor),
+                                 ("model", dev.user_model)) if v}
+    if not values:
+        if existing:
+            await session.delete(existing)
+        invalidate_learned()
+        return
+    feats = await features_for(session, dev)
+    label = dev.name or dev.hostname or display_name(dev)
+    if existing:
+        existing.features, existing.values, existing.label = feats, values, label
+    else:
+        session.add(LearnedRule(device_id=dev.id, label=label, features=feats, values=values))
+    invalidate_learned()
+
+
+async def similar_devices(session: AsyncSession, dev: Device) -> list[dict[str, Any]]:
+    target = await features_for(session, dev)
+    if not target:
+        return []
+    probe = [{"device_id": dev.id, "label": "", "features": target, "values": {}}]
+    out = []
+    for other in (await session.execute(select(Device).where(Device.id != dev.id))).scalars():
+        m = learned.match(await features_for(session, other), probe)
+        if m:
+            out.append({**device_dict(other), "shared": m[0]["features"]})
+    return sorted(out, key=lambda d: -len(d["shared"]))
+
+
+_HOST_PRIORITY = ["user", "dhcp", "mdns", "netbios", "llmnr", "smb", "pihole", "dns", "snmp", "lldp", "vendor",
+                  "ssdp", "nmap"]
 
 
 def _better_hostname(current_source: str | None, new_source: str) -> bool:

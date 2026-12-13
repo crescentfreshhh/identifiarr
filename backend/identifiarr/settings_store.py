@@ -10,7 +10,8 @@ from .crypto import decrypt, encrypt
 from .db.models import Setting
 from .db.session import sessionmaker
 
-SECRET_KEYS = {"pushbullet.token", "webhook.secret", "mqtt.password", "nvd.api_key"}
+SECRET_KEYS = {"pushbullet.token", "webhook.secret", "mqtt.password", "nvd.api_key", "pihole.password",
+               "fingerbank.api_key"}
 
 DEFAULTS: dict[str, Any] = {
     "scan.arp_interval": 300,
@@ -26,6 +27,17 @@ DEFAULTS: dict[str, Any] = {
     "scan.passive_enabled": True,
     "scan.snmp_interval": 300,
     "scan.max_concurrency": 64,
+    "scan.http_probe": True,
+    "scan.vendor_probes": True,
+    "scan.unicast_mdns": True,
+    "scan.os_hints": True,
+    "scan.snmp_public": True,
+    "scan.enrich_interval": 1800,
+    "pihole.enabled": False,
+    "pihole.url": "",
+    "pihole.password": "",
+    "fingerbank.enabled": False,
+    "fingerbank.api_key": "",
     "security.cve_enabled": True,
     "nvd.api_key": "",
     "pushbullet.enabled": False,
