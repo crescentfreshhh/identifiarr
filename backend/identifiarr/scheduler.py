@@ -52,6 +52,7 @@ class Scanner:
         self._enriched: dict[int, float] = {}
         self._snmp_public_done: dict[int, float] = {}
         self._enrich_lock = asyncio.Lock()
+        self._fingerbank_lock = asyncio.Lock()
         self.pihole_status: dict[str, Any] = {}
         self.fingerbank_status: dict[str, Any] = {}
 
@@ -634,47 +635,77 @@ class Scanner:
                               "clients": len(res["clients"]), "matched": matched, "queries": res["queries"]}
         return self.pihole_status
 
-    async def fingerbank_pass(self, limit: int = 50) -> int:
+    async def fingerbank_pass(self, limit: int = 100) -> int:
+        """Look up still-unknown devices on Fingerbank. Safe to call often: results are cached 30 days."""
+        if self._fingerbank_lock.locked():
+            return 0
+        async with self._fingerbank_lock:
+            return await self._fingerbank_pass(limit)
+
+    async def _fingerbank_pass(self, limit: int) -> int:
         cfg = await settings_store.get_all()
         key = cfg.get("fingerbank.api_key")
-        if not cfg.get("fingerbank.enabled") or not key:
+        interval = int(cfg.get("scan.enrich_interval") or 1800)
+        if not key:
+            self.fingerbank_status = {"state": "no_key"}
+            return 0
+        if not cfg.get("fingerbank.enabled"):
+            self.fingerbank_status = {"state": "disabled"}
             return 0
         cutoff = utcnow() - timedelta(days=30)
+        eligible = skipped_no_mac = cached = 0
+        todo = []
         async with sessionmaker()() as s:
             devs = [d for d in (await s.execute(select(Device))).scalars()
                     if not d.user_type and ((d.device_type or "unknown") == "unknown" or d.confidence < 0.5)]
-            todo = []
             for d in devs:
-                recent = (await s.execute(select(Observation).where(
+                eligible += 1
+                if not d.mac:
+                    skipped_no_mac += 1
+                    continue
+                prev = {o.key: o.value for o in (await s.execute(select(Observation).where(
                     Observation.device_id == d.id, Observation.source == "fingerbank",
-                    Observation.updated_at > cutoff))).first()
-                if recent:
+                    Observation.updated_at > cutoff))).scalars()}
+                if prev.get("queried"):  # entries without "queried" were never really sent (pre-fix)
+                    cached += 1
                     continue
                 dhcp = {o.key: o.value for o in (await s.execute(select(Observation).where(
                     Observation.device_id == d.id, Observation.source == "dhcp"))).scalars()}
-                todo.append((d.id, d.ip, d.mac, fingerbank.build_query(d.mac, dhcp, d.hostname)))
-        n = 0
-        for dev_id, ip, mac, query in todo[:limit]:
+                todo.append((d.ip, d.mac, fingerbank.build_query(d.mac, dhcp, d.hostname)))
+        status = {"state": "running", "eligible": eligible, "skipped_no_mac": skipped_no_mac, "cached": cached,
+                  "queued": len(todo), "lookups": 0, "matched": 0, "no_match": 0, "error": None,
+                  "last_run": utcnow()}
+        self.fingerbank_status = status
+        bus.publish("fingerbank", status)
+        for ip, mac, query in todo[:limit]:
             try:
                 res = await fingerbank.interrogate(key, query)
             except PermissionError as exc:
-                self.fingerbank_status = {"error": str(exc)}
-                return n
+                status.update(state="error", error=str(exc))
+                break
             except Exception as exc:  # noqa: BLE001
-                self.fingerbank_status = {"error": f"{exc.__class__.__name__}: {exc}"}
+                status["error"] = f"{exc.__class__.__name__}: {exc}"
                 continue
-            n += 1
-            await inventory.record(Sighting(source="fingerbank", ip=ip, mac=mac,
-                                            data=res or {"name": None, "checked": True}, alive=False))
+            status["lookups"] += 1
+            status["matched" if res else "no_match"] += 1
+            data = {**(res or {}), "queried": True, "checked_at": utcnow().isoformat()}
+            await inventory.record(Sighting(source="fingerbank", ip=ip, mac=mac, data=data, alive=False))
             await asyncio.sleep(1.0)
-        self.fingerbank_status = {"last_ok": utcnow(), "lookups": n, "error": None}
-        return n
+        if status["state"] == "running":
+            status["state"] = "ok"
+        status["last_ok"] = utcnow() if status["state"] == "ok" else None
+        status["next_run"] = utcnow() + timedelta(seconds=interval)
+        status["remaining"] = max(0, len(todo) - limit)
+        self.fingerbank_status = status
+        bus.publish("fingerbank", status)
+        return status["lookups"]
 
     async def refingerprint_unknowns(self) -> dict[str, int]:
         async with sessionmaker()() as s:
             ids = [d.id for d in (await s.execute(select(Device).where(Device.online.is_(True), Device.ip.is_not(None))))
                    .scalars() if not d.user_type and ((d.device_type or "unknown") == "unknown" or d.confidence < 0.5)]
         queued = sum(self.queue_port_scan(i, deep=True) for i in ids)
+        asyncio.create_task(self.fingerbank_pass())  # right away; enrich_all runs it again afterwards
         asyncio.create_task(self.enrich_all(only_unknown=True))
         asyncio.create_task(self.vendor_sweep())
         return {"devices": len(ids), "deep_scans": queued}

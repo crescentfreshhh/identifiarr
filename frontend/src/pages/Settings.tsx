@@ -289,6 +289,15 @@ function Integrations({ s, set, dirty, onSave }: P & { dirty: boolean; onSave: (
     onSuccess: (r) => r?.error ? toast.error(r.error) : toast.success(`Matched ${r?.matched ?? 0} devices to their DNS lookups`),
   });
   const fb = useMutation({ mutationFn: () => api.post<TestResult>("/api/integrations/fingerbank/test", { api_key: s["fingerbank.api_key"] }) });
+  const fbRun = useMutation({
+    mutationFn: async () => { if (dirty) await onSave(); return api.post<any>("/api/integrations/fingerbank/run"); },
+    onSuccess: (r) => {
+      status.refetch();
+      if (r?.state === "disabled") toast.error("Turn on the Fingerbank switch first");
+      else if (r?.error) toast.error(r.error);
+      else toast.success(`Fingerbank: ${r?.lookups ?? 0} looked up, ${r?.matched ?? 0} identified`);
+    },
+  });
   const pst = status.data?.pihole || {};
   const fst = status.data?.fingerbank || {};
   return (
@@ -319,19 +328,55 @@ function Integrations({ s, set, dirty, onSave }: P & { dirty: boolean; onSave: (
           title="Fingerbank (optional, online)"
           subtitle="A large public database of device fingerprints. Used only for devices that are still unknown or uncertain, at most once a month per device."
           icon={<Fingerprint className="h-4 w-4" />}
-          action={<div className="flex items-center gap-3">{s["fingerbank.enabled"] && (fst.last_ok || fst.error) && <Badge tone={fst.error ? "red" : "green"} dot>{fst.error ? "Error" : `${fst.lookups ?? 0} lookups · ${timeAgo(fst.last_ok)}`}</Badge>}<Switch checked={s["fingerbank.enabled"]} onChange={(v) => set("fingerbank.enabled", v)} /></div>}
+          action={<Switch checked={s["fingerbank.enabled"]} onChange={(v) => set("fingerbank.enabled", v)} />}
         />
         <div className="grid gap-4 p-5 sm:grid-cols-2">
-          <Field label="API key" hint="Free at fingerbank.org → sign up → API key"><input className="input mono" type="password" value={s["fingerbank.api_key"] || ""} onChange={(e) => set("fingerbank.api_key", e.target.value)} /></Field>
+          <Field label="API key" hint="Free at fingerbank.org → sign up → API key"><input className="input mono" type="password" value={s["fingerbank.api_key"] || ""} onChange={(e) => { set("fingerbank.api_key", e.target.value); if (e.target.value && !s["fingerbank.api_key"]) set("fingerbank.enabled", true); }} /></Field>
           <div className="rounded-xl bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
             <b>What is sent to Fingerbank:</b> the first half of the MAC address (the manufacturer prefix only, the rest is zeroed), the DHCP fingerprint, the DHCP vendor class and the device's hostname. No IP addresses, full MACs or traffic.
           </div>
           <ResultLine r={fb.data} />
-          <div className="sm:col-span-2">
+          <FingerbankStatus st={fst} enabled={!!s["fingerbank.enabled"]} hasKey={!!s["fingerbank.api_key"]} dirty={dirty} />
+          <div className="flex flex-wrap gap-2 sm:col-span-2">
             <Button size="sm" variant="outline" icon={<Plug className="h-4 w-4" />} disabled={!s["fingerbank.api_key"]} loading={fb.isPending} onClick={() => fb.mutate()}>Test API key</Button>
+            <Button size="sm" variant="primary" icon={<Fingerprint className="h-4 w-4" />} disabled={!s["fingerbank.api_key"] || !s["fingerbank.enabled"]} loading={fbRun.isPending} onClick={() => fbRun.mutate()}>
+              {dirty ? "Save & look up unknown devices now" : "Look up unknown devices now"}
+            </Button>
           </div>
         </div>
       </Card>
     </>
   );
+}
+
+function inMinutes(ts?: string | null) {
+  if (!ts) return null;
+  const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(ts) ? ts : ts + "Z").getTime() - Date.now();
+  if (d <= 60_000) return "any moment";
+  return `in ${Math.round(d / 60_000)} min`;
+}
+
+function FingerbankStatus({ st, enabled, hasKey, dirty }: { st: any; enabled: boolean; hasKey: boolean; dirty: boolean }) {
+  let text: React.ReactNode;
+  let tone = "bg-slate-500/10 text-slate-600 dark:text-slate-300";
+  if (!hasKey) text = "Add your API key to start.";
+  else if (!enabled) text = "Turn on the switch (top right) and save to start lookups.";
+  else if (dirty) text = "Save changes to start lookups: a first pass runs immediately.";
+  else if (!st?.state || st.state === "disabled" || st.state === "no_key") text = "Starting: the first lookups run within a minute of saving.";
+  else if (st.state === "running") text = `Looking up ${st.queued} devices…`;
+  else {
+    tone = st.error ? "bg-rose-500/10 text-rose-700 dark:text-rose-300" : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
+    text = (
+      <>
+        Last run {timeAgo(st.last_run)}: {st.eligible} unknown/uncertain devices · {st.lookups} looked up · {st.matched} identified
+        {st.no_match ? ` · ${st.no_match} not in Fingerbank` : ""}
+        {st.cached ? ` · ${st.cached} already checked this month` : ""}
+        {st.skipped_no_mac ? ` · ${st.skipped_no_mac} skipped (no MAC address: devices on routed VLANs)` : ""}
+        {st.remaining ? ` · ${st.remaining} more next run` : ""}
+        {st.next_run ? `. Next run ${inMinutes(st.next_run)}.` : "."}
+        {st.error && <div className="mt-1 font-medium">Error: {st.error}</div>}
+      </>
+    );
+  }
+  return <div className={cn("rounded-xl p-3 text-xs sm:col-span-2", tone)}>{text}</div>;
 }

@@ -51,7 +51,7 @@ def parse(data: dict[str, Any]) -> dict[str, Any] | None:
 
 
 async def interrogate(api_key: str, query: dict[str, str]) -> dict[str, Any] | None:
-    if len(query) < 2:  # nothing useful to ask
+    if not query:  # nothing to ask
         return None
     async with httpx.AsyncClient(timeout=20) as client:
         r = await client.request("GET", API, params={"key": api_key}, json=query)

@@ -86,6 +86,9 @@ export function useLive(enabled: boolean): LiveState {
           case "topology":
             scheduleInvalidate([["topology"], ["snmp"]]);
             break;
+          case "fingerbank":
+            qc.invalidateQueries({ queryKey: ["status"] });
+            break;
           case "stats":
             scheduleInvalidate([["dashboard"]]);
             break;

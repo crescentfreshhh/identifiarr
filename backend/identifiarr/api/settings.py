@@ -34,6 +34,13 @@ async def put_settings(changes: dict[str, Any]):
     values = await settings_store.update(clean)
     if any(k.startswith("mqtt.") for k in clean):
         await bridge.restart()
+    if any(k.startswith("fingerbank.") for k in clean) and values.get("fingerbank.enabled") \
+            and values.get("fingerbank.api_key"):
+        import asyncio
+
+        from ..scheduler import scanner
+
+        asyncio.create_task(scanner.fingerbank_pass())
     bus.publish("settings", {})
     return settings_store.public_view(values)
 
@@ -177,3 +184,11 @@ async def fingerbank_test(body: FingerbankTest):
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": f"{exc.__class__.__name__}: {exc}"}
     return {"ok": True, "sample": res}
+
+
+@router.post("/integrations/fingerbank/run")
+async def fingerbank_run():
+    from ..scheduler import scanner
+
+    await scanner.fingerbank_pass()
+    return scanner.fingerbank_status

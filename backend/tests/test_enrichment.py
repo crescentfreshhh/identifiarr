@@ -1,3 +1,4 @@
+import asyncio
 import json
 import struct
 
@@ -186,3 +187,50 @@ async def test_pihole_v6_and_fingerbank(monkeypatch):
 async def test_new_secrets_masked(authed, secret):
     r = await authed.put("/api/settings", json={secret: "hunter2"})
     assert r.json()[secret] == "••••••••"
+
+
+async def test_fingerbank_pass_mac_only_and_caching(authed, monkeypatch):
+    from identifiarr import settings_store
+    from identifiarr.scheduler import scanner
+
+    calls = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        body = json.loads(req.content)
+        calls.append(body)
+        if body.get("hostname") == "nomatch":
+            return httpx.Response(404)
+        return httpx.Response(200, json={"device": {"id": 1, "name": "Espressif ESP8266",
+                                                    "parents": [{"name": "Internet of Things (IoT)"}]}, "score": 60})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **kw: real(*a, **{**kw, "transport": httpx.MockTransport(handler)}))
+    monkeypatch.setattr(asyncio, "sleep", _no_sleep)
+
+    await authed.post("/api/networks", json={"name": "LAN", "cidr": "10.5.0.0/24"})
+    await record(Sighting(source="arp", mac="A4:CF:12:00:00:01", ip="10.5.0.20"))           # MAC only
+    await record(Sighting(source="arp", mac="A4:CF:12:00:00:02", ip="10.5.0.21", hostname="nomatch"))
+    await record(Sighting(source="ping", ip="10.5.0.22"))                                     # no MAC
+
+    await settings_store.update({"fingerbank.api_key": "k", "fingerbank.enabled": False})
+    assert await scanner.fingerbank_pass() == 0 and not calls  # switch off -> nothing sent
+
+    await settings_store.update({"fingerbank.enabled": True})
+    assert await scanner.fingerbank_pass() == 2
+    st = scanner.fingerbank_status
+    assert (st["matched"], st["no_match"], st["skipped_no_mac"]) == (1, 1, 1)
+    assert {"mac": "a4:cf:12:00:00:00"} in calls  # only the vendor prefix is sent
+
+    n_calls = len(calls)
+    assert await scanner.fingerbank_pass() == 0  # no-match is cached for 30 days; the match is now identified
+    assert scanner.fingerbank_status["cached"] >= 1 and len(calls) == n_calls
+    devs = (await authed.get("/api/devices")).json()
+    esp = next(d for d in devs if d["mac"] == "A4:CF:12:00:00:01")
+    assert esp["device_type"] == "iot"
+
+
+_real_sleep = asyncio.sleep
+
+
+async def _no_sleep(*_a, **_k):
+    await _real_sleep(0)
