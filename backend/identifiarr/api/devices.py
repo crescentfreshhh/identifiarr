@@ -28,12 +28,26 @@ async def list_devices(session: AsyncSession = Depends(get_session)):
     svc_counts: dict[int, int] = {}
     for sv in (await session.execute(select(Service.device_id))).scalars():
         svc_counts[sv] = svc_counts.get(sv, 0) + 1
+    fb: dict[int, dict] = {}
+    for o in (await session.execute(select(Observation).where(Observation.source == "fingerbank"))).scalars():
+        fb.setdefault(o.device_id, {})[o.key] = o.value
     out = []
     for d in devs:
         dd = device_dict(d)
         dd["open_ports"] = svc_counts.get(d.id, 0)
+        dd["fingerbank"] = fingerbank_state(fb.get(d.id))
         out.append(dd)
     return out
+
+
+def fingerbank_state(obs: dict | None) -> dict | None:
+    """matched / no_match / None (never looked up)."""
+    if not obs or not obs.get("queried"):
+        return None
+    if obs.get("name"):
+        return {"state": "matched", "name": obs["name"], "score": obs.get("score"), "path": obs.get("path"),
+                "checked_at": obs.get("checked_at")}
+    return {"state": "no_match", "checked_at": obs.get("checked_at")}
 
 
 @router.get("/types")
@@ -67,6 +81,7 @@ async def get_device(device_id: int, session: AsyncSession = Depends(get_session
     for o in (await session.execute(select(Observation).where(Observation.device_id == d.id))).scalars():
         obs.setdefault(o.source, {})[o.key] = o.value
     out["observations"] = obs
+    out["fingerbank"] = fingerbank_state(obs.get("fingerbank"))
     events = (await session.execute(select(Event).where(Event.device_id == d.id).order_by(Event.ts.desc()).limit(50))).scalars()
     out["events"] = [{"id": e.id, "ts": e.ts, "kind": e.kind, "severity": e.severity, "message": e.message} for e in events]
     out["last_port_scan"] = d.last_port_scan

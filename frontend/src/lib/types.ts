@@ -1,3 +1,11 @@
+export interface FingerbankState {
+  state: "matched" | "no_match";
+  name?: string;
+  score?: number | null;
+  path?: string[];
+  checked_at?: string | null;
+}
+
 export interface Device {
   id: number;
   mac: string | null;
@@ -20,6 +28,8 @@ export interface Device {
   is_infrastructure: boolean;
   ha_tracking: boolean;
   notify: boolean;
+  sources: string[];
+  fingerbank?: FingerbankState | null;
   first_seen: string;
   last_seen: string;
   risk_score: number;

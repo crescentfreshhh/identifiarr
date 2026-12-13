@@ -374,6 +374,10 @@ function FingerbankStatus({ st, enabled, hasKey, dirty }: { st: any; enabled: bo
         {st.skipped_no_mac ? ` · ${st.skipped_no_mac} skipped (no MAC address: devices on routed VLANs)` : ""}
         {st.remaining ? ` · ${st.remaining} more next run` : ""}
         {st.next_run ? `. Next run ${inMinutes(st.next_run)}.` : "."}
+        <div className="mt-1.5 flex flex-wrap gap-3">
+          <a className="font-medium underline" href="/devices?source=fingerbank">View devices Fingerbank helped identify</a>
+          {st.no_match ? <a className="font-medium underline" href="/devices?fingerbank=no_match">View devices not in Fingerbank</a> : null}
+        </div>
         {st.error && <div className="mt-1 font-medium">Error: {st.error}</div>}
       </>
     );

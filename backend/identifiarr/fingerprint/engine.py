@@ -464,6 +464,9 @@ def resolve(evidence: list[Evidence]) -> Identity:
     # OS family merge: "Windows 10/11" and "Windows" support each other.
     if "os" in by_field:
         _merge_families(by_field["os"])
+    # Generic "IoT device" evidence supports a more specific smart-home type instead of competing with it.
+    if "device_type" in by_field:
+        _merge_generic_iot(by_field["device_type"])
 
     total_conf = []
     for field in FIELDS:
@@ -482,6 +485,20 @@ def resolve(evidence: list[Evidence]) -> Identity:
     ident.confidence = round(sum(total_conf) / 3, 3) if total_conf else 0.0
     ident.evidence = sorted((e.to_dict() for e in evidence), key=lambda d: d["weight"], reverse=True)[:60]
     return ident
+
+
+IOT_SUBTYPES = {"plug", "light", "thermostat", "hub", "sensor", "lock", "vacuum", "appliance", "energy", "camera",
+                "doorbell", "smart_speaker", "speaker"}
+
+
+def _merge_generic_iot(cands: dict[str, dict[str, Any]]) -> None:
+    generic = cands.get("iot")
+    specifics = [k for k in cands if k in IOT_SUBTYPES and 1 - cands[k]["p_not"] >= 0.3]
+    if generic and specifics:
+        best = max(specifics, key=lambda k: 1 - cands[k]["p_not"])
+        cands[best]["p_not"] *= generic["p_not"]
+        cands[best]["sources"] |= generic["sources"]
+        del cands["iot"]
 
 
 def _merge_families(cands: dict[str, dict[str, Any]]) -> None:

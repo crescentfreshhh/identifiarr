@@ -238,6 +238,8 @@ function Identification({ d }: { d: DeviceDetail }) {
   }, [d.evidence]);
   const sources = Array.from(new Set((d.evidence || []).map((e) => e.source)));
   const [expanded, setExpanded] = useState<string | null>("device_type");
+  const [focus, setFocus] = useState<string | null>(null);
+  const focused = (d.evidence || []).filter((e) => e.source === focus);
   return (
     <Section title="How we identified this" icon={<Fingerprint className="h-4 w-4" />}>
       <div className="card overflow-hidden">
@@ -248,10 +250,36 @@ function Identification({ d }: { d: DeviceDetail }) {
               {d.confidence >= 0.75 ? "Confident identification" : d.confidence >= 0.45 ? "Probable identification" : "Weak identification"}
             </div>
             <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              {sources.length ? <>Based on {sources.length} signal source{sources.length > 1 ? "s" : ""}: {sources.map((s) => SOURCE_LABEL[s] || s).join(", ")}</> : "Not enough information yet. A deep scan may help."}
+              {sources.length ? <>Based on {sources.length} signal source{sources.length > 1 ? "s" : ""}. Click one to see exactly what it contributed.</> : "Not enough information yet. A deep scan may help."}
             </div>
           </div>
         </div>
+        <div className="flex flex-wrap gap-1.5 border-b border-slate-100 px-4 py-3 dark:border-white/[0.05]">
+          {sources.map((s) => (
+            <button
+              key={s}
+              onClick={() => setFocus(focus === s ? null : s)}
+              className={cn("rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ring-inset transition",
+                focus === s ? "bg-brand-500 text-white ring-brand-500" : "bg-emerald-500/10 text-emerald-700 ring-emerald-500/25 hover:bg-emerald-500/20 dark:text-emerald-300")}
+            >
+              ✓ {SOURCE_LABEL[s] || s}
+            </button>
+          ))}
+          <FingerbankChip fb={d.fingerbank} contributed={sources.includes("fingerbank")} />
+        </div>
+        {focus && (
+          <div className="space-y-1.5 border-b border-slate-100 bg-brand-500/[0.04] px-4 py-3 dark:border-white/[0.05]">
+            <div className="text-xs font-semibold">What {SOURCE_LABEL[focus] || focus} contributed</div>
+            {focused.map((e, i) => (
+              <div key={i} className="flex items-start gap-2 text-xs">
+                <span className="w-24 shrink-0 text-slate-500">{FIELD_LABEL[e.field]}</span>
+                <span className="w-28 shrink-0 truncate font-medium">{e.field === "device_type" ? typeMeta(e.value).label : e.value}</span>
+                <span className="mono w-10 shrink-0 text-right text-emerald-600 dark:text-emerald-400">+{e.weight.toFixed(2)}</span>
+                <span className="min-w-0 flex-1 text-slate-500">{e.reason}</span>
+              </div>
+            ))}
+          </div>
+        )}
         {(["device_type", "vendor", "os", "model"] as const).map((field) => {
           const evs = grouped[field] || [];
           if (!evs.length) return null;
@@ -293,6 +321,9 @@ function Identification({ d }: { d: DeviceDetail }) {
                               {SOURCE_LABEL[e.source] || e.source}
                             </span>
                             <span className="min-w-0 flex-1">{e.reason}</span>
+                            <Tip content="Strength of this clue (0–1). Clues for the same answer combine.">
+                              <span className="mono shrink-0 text-[10px] text-slate-400">+{e.weight.toFixed(2)}</span>
+                            </Tip>
                           </li>
                         ))}
                       </ul>
@@ -699,5 +730,19 @@ function TypePicker({ value, auto, onChange }: { value: string; auto: string | n
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
+  );
+}
+
+function FingerbankChip({ fb, contributed }: { fb?: import("../lib/types").FingerbankState | null; contributed: boolean }) {
+  if (contributed) return null; // already shown as a contributing source
+  const text = !fb
+    ? "Fingerbank: not checked (only unknown/uncertain devices are looked up)"
+    : fb.state === "no_match"
+      ? `Fingerbank: checked ${timeAgo(fb.checked_at)}, not in its database`
+      : `Fingerbank: ${fb.name}`;
+  return (
+    <span className="rounded-full bg-slate-500/10 px-2.5 py-1 text-[11px] text-slate-500 ring-1 ring-inset ring-slate-500/20 dark:text-slate-400">
+      {text}
+    </span>
   );
 }

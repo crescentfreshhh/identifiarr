@@ -227,6 +227,14 @@ async def test_fingerbank_pass_mac_only_and_caching(authed, monkeypatch):
     devs = (await authed.get("/api/devices")).json()
     esp = next(d for d in devs if d["mac"] == "A4:CF:12:00:00:01")
     assert esp["device_type"] == "iot"
+    assert "fingerbank" in esp["sources"] and esp["fingerbank"]["state"] == "matched"
+    assert esp["fingerbank"]["name"] == "Espressif ESP8266"
+    nomatch = next(d for d in devs if d["mac"] == "A4:CF:12:00:00:02")
+    assert nomatch["fingerbank"]["state"] == "no_match"
+    assert next(d for d in devs if d["mac"] is None)["fingerbank"] is None
+    detail = (await authed.get(f"/api/devices/{esp['id']}")).json()
+    assert detail["fingerbank"]["state"] == "matched"
+    assert any(e["source"] == "fingerbank" and e["field"] == "device_type" for e in detail["evidence"])
 
 
 _real_sleep = asyncio.sleep

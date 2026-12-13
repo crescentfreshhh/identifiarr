@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDownUp, Bell, BellOff, LayoutGrid, List, MonitorSmartphone, Search, ShieldCheck, Trash2, X } from "lucide-react";
+import { ArrowDownUp, Bell, BellOff, Fingerprint, LayoutGrid, List, MonitorSmartphone, Search, ShieldCheck, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { useOpenDevice } from "../components/Layout";
-import { Badge, Button, Card, ConfidenceRing, Empty, Segmented, Skeleton, StatusDot } from "../components/ui";
+import { Badge, Button, Card, ConfidenceRing, Empty, Segmented, Skeleton, StatusDot, Tip } from "../components/ui";
 import { useDevices, useNetworks } from "../hooks/queries";
 import { api } from "../lib/api";
 import { TypeIcon, typeMeta } from "../lib/deviceTypes";
@@ -25,6 +25,8 @@ export default function Devices() {
   const typeFilter = params.get("type");
   const similarTo = params.get("similar") ? Number(params.get("similar")) : null;
   const unknownOnly = params.get("unknown") === "1";
+  const sourceFilter = params.get("source") || "";
+  const fbFilter = params.get("fingerbank") || "";
   const similar = useQuery({
     queryKey: ["similar", similarTo],
     queryFn: () => api.get<(Device & { shared: string[] })[]>(`/api/devices/${similarTo}/similar`),
@@ -49,6 +51,8 @@ export default function Devices() {
       if (typeFilter && d.device_type !== typeFilter) return false;
       if (similarTo != null && !similarIds.has(d.id)) return false;
       if (unknownOnly && !(d.device_type === "unknown" || d.confidence < 0.5)) return false;
+      if (sourceFilter && !(d.sources || []).includes(sourceFilter)) return false;
+      if (fbFilter && d.fingerbank?.state !== fbFilter) return false;
       if (net !== "all" && d.network_id !== net) return false;
       if (status === "online" && !d.online) return false;
       if (status === "offline" && d.online) return false;
@@ -70,7 +74,9 @@ export default function Devices() {
       }
     };
     return out.sort((a, b) => (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * sort.dir);
-  }, [devices, q, typeFilter, net, status, sort, similarTo, similarIds, unknownOnly]);
+  }, [devices, q, typeFilter, net, status, sort, similarTo, similarIds, unknownOnly, sourceFilter, fbFilter]);
+  const allSources = useMemo(() => [...new Set(devices.flatMap((d) => d.sources || []))].sort(), [devices]);
+  const setParam = (k: string, v: string) => { const p = new URLSearchParams(params); if (v) p.set(k, v); else p.delete(k); setParams(p); };
 
   const bulk = useMutation({
     mutationFn: (body: Record<string, unknown>) => api.post("/api/devices/bulk", { ids: [...selected], ...body }),
@@ -133,6 +139,15 @@ export default function Devices() {
             { value: "all", label: "All" }, { value: "online", label: "Online" }, { value: "offline", label: "Offline" },
             { value: "untrusted", label: "Untrusted" }, { value: "risky", label: "At risk" },
           ]} />
+          <select className="input w-auto" value={sourceFilter} onChange={(e) => setParam("source", e.target.value)} aria-label="Identified using">
+            <option value="">Identified using: any source</option>
+            {allSources.map((s) => <option key={s} value={s}>Identified using: {SOURCE_NAMES[s] || s}</option>)}
+          </select>
+          {fbFilter && (
+            <button className="rounded-full bg-brand-500/10 px-3 py-1.5 text-xs text-brand-600 dark:text-brand-300" onClick={() => setParam("fingerbank", "")}>
+              Fingerbank: {fbFilter === "no_match" ? "not in database" : "matched"} ✕
+            </button>
+          )}
           {networks.length > 1 && (
             <select className="input w-auto" value={net} onChange={(e) => setNet(e.target.value === "all" ? "all" : Number(e.target.value))}>
               <option value="all">All networks</option>
@@ -208,6 +223,7 @@ export default function Devices() {
                               <span className="max-w-[220px] truncate font-medium">{d.display_name}</span>
                               {d.trusted && <ShieldCheck className="h-3.5 w-3.5 text-brand-500" />}
                               {d.notify && <Bell className="h-3.5 w-3.5 text-cyan-500" />}
+                              {d.sources?.includes("fingerbank") && <Tip content={`Fingerbank helped identify this${d.fingerbank?.name ? `: ${d.fingerbank.name}` : ""}`}><Fingerprint className="h-3.5 w-3.5 text-violet-500" /></Tip>}
                             </div>
                             <div className="flex gap-1">{d.tags?.slice(0, 3).map((t) => <span key={t} className="text-[10px] text-slate-400">#{t}</span>)}</div>
                           </div>
@@ -303,3 +319,11 @@ function DeviceCard({ d, onClick }: { d: Device; onClick: () => void }) {
     </motion.button>
   );
 }
+
+const SOURCE_NAMES: Record<string, string> = {
+  oui: "MAC vendor", dhcp: "DHCP", mdns: "mDNS / Bonjour", ssdp: "UPnP", nmap: "OS scan", ports: "Open ports",
+  snmp: "SNMP", lldp: "LLDP", netbios: "NetBIOS", dns: "Reverse DNS", mac: "MAC address", net: "Routing",
+  inferred: "Inference", user: "Hostname", self: "This server", http: "Web interface", vendor: "Vendor discovery",
+  ttl: "Packet TTL", smb: "SMB / NTLM", pihole: "Pi-hole DNS", fingerbank: "Fingerbank", learned: "Your labels",
+  llmnr: "LLMNR",
+};

@@ -87,6 +87,7 @@ def device_dict(d: Device, network: Network | None = None) -> dict[str, Any]:
         "is_infrastructure": d.is_infrastructure,
         "ha_tracking": d.ha_tracking,
         "notify": d.notify,
+        "sources": sorted({e.get("source") for e in (d.evidence or []) if e.get("source")}),
         "first_seen": d.first_seen,
         "last_seen": d.last_seen,
         "risk_score": d.risk_score,

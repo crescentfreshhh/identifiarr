@@ -72,3 +72,12 @@ def test_nbstat_parse():
     r = parse_nbstat(pkt)
     assert r["name"] == "WORKSTATION1" and r["workgroup"] == "WORKGROUP" and r["mac"] == "AA:BB:CC:DD:EE:FF"
     assert r["server_service"]
+
+
+def test_generic_iot_supports_specific_type():
+    obs = {"oui": {"vendor": "Espressif Inc."},
+           "fingerbank": {"name": "Sonoff Basic", "path": ["Internet of Things (IoT)", "Smart Plug", "Sonoff Basic"],
+                          "score": 73}}
+    i = identify("A4:CF:12:AB:CD:01", obs)
+    assert i.device_type == "plug" and i.field_confidence["device_type"] > 0.8
+    assert identify("A4:CF:12:AB:CD:01", {"oui": {"vendor": "Espressif Inc."}}).device_type == "iot"
